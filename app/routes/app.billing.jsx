@@ -183,8 +183,9 @@ export default function Billing() {
 
   const freeFeatures = useMemo(
     () => [
-      "Up to 10 products / month",
-      "Generate product meta title & description",
+      "10 AI generations / month (products or images)",
+      "Product meta title & description",
+      "Image ALT text with AI image analysis",
       "Generation history",
       "Basic support",
     ],
@@ -193,8 +194,7 @@ export default function Billing() {
 
   const proFeatures = useMemo(
     () => [
-      "Unlimited product generations",
-      "Image ALT text generation",
+      "Unlimited product and image generations",
       "Blog article SEO generation",
       "Bulk generate + bulk apply/publish",
       "Advanced filters & interactive tables",
@@ -206,8 +206,8 @@ export default function Billing() {
   );
 
   const comparisonRows = useMemo(() => [
-    ["Product SEO generations", "Up to 10 / month", "Unlimited"],
-    ["Image ALT generation", "—", "Included"],
+    ["AI generations (products + images)", "10 / month", "Unlimited"],
+    ["Image ALT generation", "Included", "Included"],
     ["Blog article SEO", "—", "Included"],
     ["Bulk apply and publish", "—", "Included"],
     ["Advanced filters and retry", "Basic", "Advanced"],

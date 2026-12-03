@@ -213,7 +213,7 @@ export default function Onboarding() {
       estimate: "2 min",
       done: stepImages,
       href: "/app/seo-tools?tab=images",
-      proOnly: true,
+      proOnly: false,
     },
     {
       key: "blog",
@@ -246,7 +246,7 @@ export default function Onboarding() {
         ? "product"
         : !stepReview
           ? "review"
-          : !stepImages && missingAltImages > 0 && isProPlan
+          : !stepImages && missingAltImages > 0
             ? "images"
             : !stepBlog && isProPlan
               ? "blog"
@@ -381,7 +381,7 @@ export default function Onboarding() {
 
               <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
                 <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Ürün SEO'su" : "Product SEO"}</Text><Text as="p" variant="bodySm" tone="subdued">{catalogProducts} {isTurkish ? "ürün tarandı" : "products scanned"}</Text><Button variant="primary" url={withSearch("/app/seo-tools?tab=products")}>{isTurkish ? "Ürünler için üret" : "Generate for products"}</Button></BlockStack></Box>
-                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Görsel ALT" : "Image ALT"}</Text><Text as="p" variant="bodySm" tone="subdued">{missingAltImages} {isTurkish ? "eksik görsel" : "images missing ALT"}</Text><Button disabled={!isProPlan || missingAltImages === 0} url={withSearch("/app/seo-tools?tab=images")}>{isTurkish ? "ALT üret" : "Generate ALT"}</Button></BlockStack></Box>
+                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Görsel ALT" : "Image ALT"}</Text><Text as="p" variant="bodySm" tone="subdued">{missingAltImages} {isTurkish ? "eksik görsel" : "images missing ALT"}</Text><Button disabled={missingAltImages === 0} url={withSearch("/app/seo-tools?tab=images")}>{isTurkish ? "ALT üret" : "Generate ALT"}</Button></BlockStack></Box>
                 <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Blog SEO" : "Blog SEO"}</Text><Text as="p" variant="bodySm" tone="subdued">{stats?.blogJobs || 0} {isTurkish ? "blog üretimi" : "blog jobs"}</Text><Button disabled={!isProPlan} url={withSearch("/app/seo-tools?tab=articles")}>{isTurkish ? "Blog için üret" : "Generate for blog"}</Button></BlockStack></Box>
                 <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Üretim geçmişi" : "Generation history"}</Text><Text as="p" variant="bodySm" tone="subdued">{stats?.totalJobs || 0} {isTurkish ? "iş kaydı" : "jobs recorded"}</Text><Button url={withSearch("/app/generation-history")}>{isTurkish ? "Geçmişi görüntüle" : "View history"}</Button></BlockStack></Box>
               </InlineGrid>

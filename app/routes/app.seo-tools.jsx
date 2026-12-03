@@ -476,6 +476,7 @@ export const loader = async ({ request }) => {
     shop: session.shop,
     tab,
     lang,
+    uiLocale: url.searchParams.get("locale") || "en",
     settings,
     products,
     productsPageInfo,
@@ -683,23 +684,7 @@ export const action = async ({ request }) => {
 
 
   if (intent === "start_generate_images") {
-    // Pro-only: image ALT generation
-    if (!billing.isPro) {
-      return jsonResponse(
-        {
-          ok: false,
-          code: "PRO_REQUIRED",
-          error: "Image ALT text generation is available on Pro.",
-          billing: {
-            planKey: billing.planKey,
-            mode: billing.mode,
-            free: billing.free,
-          },
-        },
-        402,
-      );
-    }
-
+    // Image ALT generation: Pro is unlimited; Free uses the shared monthly generation credits.
     const rawImagesJson = String(form.get("imagesJson") || "[]");
     const imagesRaw = safeParse(rawImagesJson, [])
       .map((x) => ({
@@ -720,7 +705,21 @@ export const action = async ({ request }) => {
       return jsonResponse({ ok: false, error: "No selected images" }, 400);
     }
 
-    // ✅ Pro plan: free usage rezervasyonu YAPMA
+    if (!billing.isPro) {
+      const reservation = await reserveIfFreePlan({ shop: session.shop, productCount: images.length, admin });
+      if (!reservation.ok) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: reservation.code || "FREE_LIMIT_EXCEEDED",
+            error: "Free plan limit exceeded",
+            billing: { planKey: reservation.planKey, mode: reservation.mode, free: reservation.free, limit: BILLING_PLANS.FREE.monthlyProductLimit },
+          },
+          402,
+        );
+      }
+    }
+
     const settingsJson = String(form.get("settingsJson") || "{}");
     const formSettings = safeParse(settingsJson, {});
     const storedSettings = await getSettingsFromMetafield(admin);
@@ -730,7 +729,7 @@ export const action = async ({ request }) => {
     const job = await createAltTextJob({
       shop: session.shop,
       seed: { language, settings },
-      usageReserved: false,
+      usageReserved: !billing.isPro,
       images,
     });
 
@@ -851,8 +850,10 @@ function truncateText(text, maxLen = 80) {
 /** ----------------------- Component ----------------------- **/
 export default function SeoTools() {
   const data = useLoaderData();
-  const t = createTranslator(data?.lang || "en");
-  const isTurkish = String(data?.lang || "en").toLowerCase().startsWith("tr");
+  // Interface language follows the merchant's Shopify Admin locale; `data.lang` is the AI output language.
+  const uiLocale = data?.uiLocale || "en";
+  const t = createTranslator(uiLocale);
+  const isTurkish = String(uiLocale).toLowerCase().startsWith("tr");
   const latestCompletedJob = data.latestCompletedJob || null;
   const blogError = data?.blogError || null;
   const startGenFetcher = useFetcher();
@@ -900,11 +901,12 @@ export default function SeoTools() {
   const selectedTab = data.tab || "products";
   const tabs = useMemo(
     () => [
-      { id: "products", content: `${t("products")} · ${Number(data.productsTotalCount || products.length)}` },
-      { id: "images", content: `${t("images")} · ${Number((data.imageProducts || []).reduce((total, product) => total + (product.images || []).length, 0))}` },
-      { id: "articles", content: `${t("blogArticles")} · ${Number((data.blogArticles || []).length)}` },
+      // Each tab's data is only loaded while that tab is open, so only show the count we actually know.
+      { id: "products", content: selectedTab === "products" ? `${t("products")} · ${Number(data.productsTotalCount || products.length)}` : t("products") },
+      { id: "images", content: selectedTab === "images" ? `${t("images")} · ${Number((data.imageProducts || []).reduce((total, product) => total + (product.images || []).length, 0))}` : t("images") },
+      { id: "articles", content: selectedTab === "articles" ? `${t("blogArticles")} · ${Number((data.blogArticles || []).length)}` : t("blogArticles") },
     ],
-    [data.blogArticles, data.imageProducts, data.productsTotalCount, products.length, t],
+    [data.blogArticles, data.imageProducts, data.productsTotalCount, products.length, t, selectedTab],
   );
 
   const [excludedProductIds, setExcludedProductIds] = useState(() => new Set());
@@ -1069,7 +1071,7 @@ export default function SeoTools() {
       next.set("tab", "images");
       if (key && key !== "all") next.set("img_alt", key);
       else next.delete("img_alt");
-      setSearchParams(next);
+      setSearchParams(next, { preventScrollReset: true });
     },
     [searchParams, setSearchParams],
   );
@@ -1081,7 +1083,7 @@ export default function SeoTools() {
       next.set("tab", "images");
       if (value) next.set("img_q", value);
       else next.delete("img_q");
-      setSearchParams(next);
+      setSearchParams(next, { preventScrollReset: true });
     },
     [searchParams, setSearchParams],
   );
@@ -1094,7 +1096,7 @@ export default function SeoTools() {
       next.set("tab", "images");
       if (arr.length) next.set("img_status", arr.join(","));
       else next.delete("img_status");
-      setSearchParams(next);
+      setSearchParams(next, { preventScrollReset: true });
     },
     [searchParams, setSearchParams],
   );
@@ -1272,7 +1274,7 @@ const filteredBlogArticles = useMemo(() => {
     const next = new URLSearchParams(searchParams);
     next.set("tab", "articles");
     next.set("article_page", String(blogPage + 1));
-    setSearchParams(next);
+    setSearchParams(next, { preventScrollReset: true });
   }, [blogPage, blogTotalPages, searchParams, setSearchParams]);
 
   const goBlogPrevPage = useCallback(() => {
@@ -1280,7 +1282,7 @@ const filteredBlogArticles = useMemo(() => {
     const next = new URLSearchParams(searchParams);
     next.set("tab", "articles");
     next.set("article_page", String(blogPage - 1));
-    setSearchParams(next);
+    setSearchParams(next, { preventScrollReset: true });
   }, [blogPage, searchParams, setSearchParams]);
 
   const onBlogRowsPerPageChange = useCallback(
@@ -1289,7 +1291,7 @@ const filteredBlogArticles = useMemo(() => {
       next.set("tab", "articles");
       next.set("article_limit", String(value || 25));
       next.set("article_page", "1");
-      setSearchParams(next);
+      setSearchParams(next, { preventScrollReset: true });
     },
     [searchParams, setSearchParams],
   );
@@ -1474,7 +1476,7 @@ const filteredBlogArticles = useMemo(() => {
     next.delete("page");
     next.delete("after");
     next.delete("before");
-    setSearchParams(next, { replace: true });
+    setSearchParams(next, { replace: true, preventScrollReset: true });
   }, [searchParams, setSearchParams]);
   const selectedSeoStatuses = useMemo(
     () =>
@@ -1588,7 +1590,7 @@ const filteredBlogArticles = useMemo(() => {
       if (!next) return;
       const nextParams = new URLSearchParams(searchParams);
       nextParams.set("tab", next);
-      setSearchParams(nextParams);
+      setSearchParams(nextParams, { preventScrollReset: true });
     },
     [searchParams, setSearchParams],
   );
@@ -1609,7 +1611,7 @@ const filteredBlogArticles = useMemo(() => {
     nextParams.set("page", "1");
 
     nextParams.set("lang", lang || "en");
-    setSearchParams(nextParams);
+    setSearchParams(nextParams, { preventScrollReset: true });
   }, [
     searchParams,
     setSearchParams,
@@ -1641,7 +1643,7 @@ const filteredBlogArticles = useMemo(() => {
       nextParams.set("after", pageInfo.endCursor);
       nextParams.delete("before");
     }
-    setSearchParams(nextParams);
+    setSearchParams(nextParams, { preventScrollReset: true });
   }, [data?.productsPageInfo, data?.productsPageSize, scoreBand, searchParams, setSearchParams]);
 
   const goProductsPrevPage = useCallback(() => {
@@ -1659,7 +1661,7 @@ const filteredBlogArticles = useMemo(() => {
       nextParams.set("before", pageInfo.startCursor);
       nextParams.delete("after");
     }
-    setSearchParams(nextParams);
+    setSearchParams(nextParams, { preventScrollReset: true });
   }, [data?.productsPageInfo, data?.productsPageSize, scoreBand, searchParams, setSearchParams]);
 
   const onProductsRowsPerPageChange = useCallback(
@@ -1670,7 +1672,7 @@ const filteredBlogArticles = useMemo(() => {
       // Reset cursor pagination when page size changes
       nextParams.delete("after");
       nextParams.delete("before");
-      setSearchParams(nextParams);
+      setSearchParams(nextParams, { preventScrollReset: true });
     },
     [searchParams, setSearchParams],
   );
@@ -1729,7 +1731,7 @@ const filteredBlogArticles = useMemo(() => {
 
       next.set("limit", nextLimit);
       next.set("lang", lang || "en");
-      setSearchParams(next, { replace: true });
+      setSearchParams(next, { replace: true, preventScrollReset: true });
     }, 350);
 
     return () => {
@@ -1772,7 +1774,7 @@ const filteredBlogArticles = useMemo(() => {
       next.set("article_limit", String(blogPageSize || 25));
       next.set("article_page", "1");
       next.set("lang", lang || "en");
-      setSearchParams(next, { replace: true });
+      setSearchParams(next, { replace: true, preventScrollReset: true });
     }, 350);
 
     return () => {
@@ -1802,7 +1804,7 @@ const filteredBlogArticles = useMemo(() => {
     ["q", "status", "tag", "category", "collection", "meta", "score", "after", "before"].forEach((key) => next.delete(key));
     next.set("tab", "products");
     next.set("page", "1");
-    setSearchParams(next, { replace: true });
+    setSearchParams(next, { replace: true, preventScrollReset: true });
   }, [searchParams, setSearchParams]);
 
   const excludeSelectedProducts = useCallback(() => {
@@ -1988,7 +1990,7 @@ const bulkGenerateBlog = useCallback(() => {
     const next = new URLSearchParams(searchParams);
     ["img_q", "img_alt", "img_status"].forEach((key) => next.delete(key));
     next.set("tab", "images");
-    setSearchParams(next, { replace: true });
+    setSearchParams(next, { replace: true, preventScrollReset: true });
   }, [searchParams, setSearchParams]);
 
   const clearWorkspaceBlogFilters = useCallback(() => {
@@ -1999,7 +2001,7 @@ const bulkGenerateBlog = useCallback(() => {
     const next = new URLSearchParams(searchParams);
     ["article_q", "article_status", "article_meta", "article_blog"].forEach((key) => next.delete(key));
     next.set("tab", "articles");
-    setSearchParams(next, { replace: true });
+    setSearchParams(next, { replace: true, preventScrollReset: true });
   }, [searchParams, setSearchParams]);
 
   const selectProductsPage = useCallback((ids) => {
@@ -2049,8 +2051,8 @@ const bulkGenerateBlog = useCallback(() => {
 
 
   const bulkGenerateImages = useCallback(() => {
-    if (!billing.isPro) return;
     if (!selectedImageIds || selectedImageIds.length === 0) return;
+    if (!billing.isPro && selectedImageIds.length > freeRemaining) return;
 
     // Build selected images payload with product context
     const selectedSet = new Set(selectedImageIds.map(String));
@@ -2073,7 +2075,7 @@ const bulkGenerateBlog = useCallback(() => {
       },
       { method: "post" },
     );
-  }, [billing.isPro, selectedImageIds, filteredImageRows, startGenFetcher, lang]);
+  }, [billing.isPro, freeRemaining, selectedImageIds, filteredImageRows, startGenFetcher, lang]);
 
   const startWorkspaceImageGeneration = useCallback(() => {
     setImageGenModalOpen(false);
@@ -2284,7 +2286,7 @@ const bulkGenerateBlog = useCallback(() => {
       const nextParams = new URLSearchParams(searchParams);
       nextParams.set("status", key);
       nextParams.set("tab", selectedTab);
-      setSearchParams(nextParams);
+      setSearchParams(nextParams, { preventScrollReset: true });
     },
     [searchParams, setSearchParams, selectedTab],
   );
@@ -2296,7 +2298,7 @@ const bulkGenerateBlog = useCallback(() => {
       const nextParams = new URLSearchParams(searchParams);
       nextParams.set("article_status", key);
       nextParams.set("tab", selectedTab);
-      setSearchParams(nextParams);
+      setSearchParams(nextParams, { preventScrollReset: true });
     },
     [searchParams, setSearchParams, selectedTab],
   );

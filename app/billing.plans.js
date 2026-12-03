@@ -6,10 +6,12 @@ export const BILLING_PLANS = {
     key: "FREE",
     title: "Free Plan",
     subtitle: "For trying the app",
+    // Shared monthly credits: one product SEO generation or one image ALT text = 1 credit.
     monthlyProductLimit: 10,
     features: [
-      "Up to 10 products / month",
-      "Generate product meta title & description",
+      "10 AI generations / month (products or images)",
+      "Product meta title & description",
+      "Image ALT text with AI image analysis",
       "Generation history",
       "Basic support",
     ],
@@ -19,8 +21,7 @@ export const BILLING_PLANS = {
     title: "Pro Plan",
     subtitle: "Unlimited + advanced tools",
     features: [
-      "Unlimited product generations",
-      "Image ALT text generation",
+      "Unlimited product and image generations",
       "Blog article SEO generation",
       "Bulk generate + bulk apply/publish",
       "Advanced filters & interactive tables",

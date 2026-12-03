@@ -7,6 +7,12 @@ import prisma from "../db.server.js";
 import { auditCatalog } from "../seo-audit.js";
 import { createTranslator } from "../i18n.js";
 import { ErrorState } from "../components/route-feedback.jsx";
+import { QuickWinCard } from "../components/quick-win-card.jsx";
+import { getBillingContext, reserveIfFreePlan } from "../billing.gating.server.js";
+import { createGenerateJob } from "../jobs.server.js";
+import { enqueueSeoJob } from "../queue.server.js";
+import { adminLocaleFromRequest, resolveOutputLanguage } from "../output-language.js";
+import { selectQuickWinProducts } from "../quick-win.js";
 
 function formatDate(value) {
   try { return new Date(value).toLocaleString(); } catch { return ""; }
@@ -89,7 +95,19 @@ export const loader = async ({ request }) => {
     });
   }
   const notifications = await prisma.appNotification.findMany({ where: { shop: session.shop }, orderBy: { createdAt: "desc" }, take: 8 });
+
+  // First-run quick win: only for shops that have never generated anything.
+  let quickWin = null;
+  // `?preview=quickwin` lets us check the card on a store that already has history.
+  if (!recentJobs.length || url.searchParams.get("preview") === "quickwin") {
+    const billing = await getBillingContext({ shop: session.shop, admin });
+    const remaining = billing.isPro ? 3 : Number(billing.free?.remaining ?? 0);
+    const picks = selectQuickWinProducts(audit.rows, Math.min(3, remaining));
+    if (picks.length) quickWin = { products: picks, isPro: billing.isPro, freeLimit: billing.free?.monthlyLimit ?? billing.free?.limit ?? 10 };
+  }
+
   return {
+    quickWin,
     audit,
     auditLimited: Boolean(productJson?.data?.products?.pageInfo?.hasNextPage),
     scannedAt: new Date().toISOString(),
@@ -127,6 +145,37 @@ export const action = async ({ request }) => {
     if (errors.length) return { ok: false, error: errors[0].message };
     return { ok: true, dashboardCards };
   }
+  if (intent === "start_quick_win") {
+    let ids = [];
+    try { ids = JSON.parse(String(form.get("productIds") || "[]")); } catch { ids = []; }
+    ids = (Array.isArray(ids) ? ids : []).map(String).filter((id) => id.startsWith("gid://shopify/Product/")).slice(0, 3);
+    if (!ids.length) return { ok: false, error: "No products to improve." };
+
+    const billing = await getBillingContext({ shop: session.shop, admin });
+    if (!billing.isPro) {
+      const reservation = await reserveIfFreePlan({ shop: session.shop, productCount: ids.length, admin });
+      if (!reservation.ok) {
+        return { ok: false, code: reservation.code, error: `Your Free plan has ${reservation.free?.remaining ?? 0} product generation(s) left this month.` };
+      }
+    }
+
+    const settingsResponse = await admin.graphql(`#graphql
+      query QuickWinSettings { shop { metafield(namespace: "ai_seo_assistant", key: "settings") { value } } }
+    `);
+    const settingsJson = await settingsResponse.json();
+    let settings = {};
+    try { settings = JSON.parse(settingsJson?.data?.shop?.metafield?.value || "{}"); } catch { settings = {}; }
+    const language = resolveOutputLanguage({ settings, adminLocale: adminLocaleFromRequest(request) });
+
+    const job = await createGenerateJob({
+      shop: session.shop,
+      seed: { language, settings: { ...settings, source: "quick_win" }, fields: { metaTitle: true, metaDescription: true } },
+      productIds: ids,
+      usageReserved: !billing.isPro,
+    });
+    await enqueueSeoJob(job.id, "generate");
+    return { ok: true, jobId: job.id };
+  }
   if (intent === "mark_all_notifications_read") {
     await prisma.appNotification.updateMany({ where: { shop: session.shop, readAt: null }, data: { readAt: new Date() } });
     return { ok: true, all: true };
@@ -139,7 +188,7 @@ export const action = async ({ request }) => {
 };
 
 export default function AppIndex() {
-  const { audit, auditLimited, scannedAt, recentJobs, locale, range, snapshots, notifications, dashboardCards } = useLoaderData();
+  const { audit, auditLimited, scannedAt, recentJobs, locale, range, snapshots, notifications, dashboardCards, quickWin } = useLoaderData();
   const notificationFetcher = useFetcher();
   const preferencesFetcher = useFetcher();
   const revalidator = useRevalidator();
@@ -191,6 +240,7 @@ export default function AppIndex() {
   return (
     <Page fullWidth title={t("appName")} subtitle={isTurkish ? "Katalog sağlığınız ve son optimizasyon işlemleriniz." : "Your catalog health and recent optimization activity."} primaryAction={{ content: isTurkish ? "SEO denetimini aç" : "Open SEO Audit", url: "/app/seo-audit" }} secondaryActions={[{ content: isTurkish ? "Kartları özelleştir" : "Customize cards", onAction: () => setPreferencesOpen(true) }]}>
       <BlockStack gap="400">
+        {quickWin ? <QuickWinCard quickWin={quickWin} isTurkish={isTurkish} /> : null}
         <Banner tone="info" action={{ content: isTurkish ? "Yenile" : "Refresh", onAction: () => revalidator.revalidate(), loading: revalidator.state !== "idle" }}>
           {auditLimited ? (isTurkish ? "Panel sağlığı en son güncellenen 100 ürüne göre hesaplanır. " : "Dashboard health is based on the 100 most recently updated products. ") : ""}
           {isTurkish ? `Son tarama: ${formatDate(scannedAt)} · ${summary.products} ürün kontrol edildi.` : `Last scan: ${formatDate(scannedAt)} · ${summary.products} products checked.`}

@@ -57,6 +57,14 @@ export default function Support() {
           <Button onClick={copyDiagnostics}>{copied ? (isTurkish ? "Kopyalandı" : "Copied") : (isTurkish ? "Tanılama özetini kopyala" : "Copy diagnostic summary")}</Button>
           <Text as="p" variant="bodySm" tone="subdued">{diagnosticText}</Text>
         </BlockStack></Card>
+        <Card><BlockStack gap="200">
+          <Text as="h2" variant="headingMd">{isTurkish ? "Uygulama ve yasal bilgiler" : "App and legal information"}</Text>
+          <InlineStack gap="400" wrap>
+            <Button variant="plain" url="/app/additional">{isTurkish ? "Uygulama bilgileri" : "App information"}</Button>
+            <Button variant="plain" url="/app/privacy">{isTurkish ? "Gizlilik politikası" : "Privacy policy"}</Button>
+            <Button variant="plain" url="/app/terms">{isTurkish ? "Kullanım şartları" : "Terms of service"}</Button>
+          </InlineStack>
+        </BlockStack></Card>
       </BlockStack></Layout.Section></Layout>
     </Page>
   );

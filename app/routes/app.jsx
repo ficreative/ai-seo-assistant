@@ -80,10 +80,7 @@ export default function App() {
         <a href={`/app/generation-history${navQuery}`}>{t("generationHistory")}</a>
         <a href={`/app/billing${navQuery}`}>{t("billing")}</a>
         <a href={`/app/settings${navQuery}`}>{t("settings")}</a>
-        <a href={`/app/additional${navQuery}`}>{isTurkish ? "Uygulama bilgileri" : "App information"}</a>
         <a href={`/app/support${navQuery}`}>{t("support")}</a>
-        <a href={`/app/privacy${navQuery}`}>{isTurkish ? "Gizlilik" : "Privacy"}</a>
-        <a href={`/app/terms${navQuery}`}>{isTurkish ? "Şartlar" : "Terms"}</a>
       </NavMenu>
 
       {!billing?.isPro && !planBannerDismissed ? (

@@ -126,13 +126,23 @@ export async function action({ request }) {
   }
 
   if (intent === "generate_missing_alt") {
-    if (!billing.isPro) return { ok: false, error: "Image ALT generation is available on the Pro plan." };
     const images = products.flatMap((product) => (product.media?.nodes || [])
       .filter((media) => media?.image?.url && !String(media?.image?.altText || "").trim())
       .map((media) => ({ productId: product.id, productTitle: product.title, mediaId: media.id, imageUrl: media.image.url, currentAltText: "" })))
       .slice(0, Math.max(1, Number(process.env.SEO_AUDIT_MAX_IMAGES_PER_JOB || 1000)));
     if (!images.length) return { ok: false, error: "The selected products have no images with missing ALT text." };
-    const job = await createAltTextJob({ shop: session.shop, seed: { language, settings: { ...settings, source: "seo_audit" } }, images });
+    if (!billing.isPro) {
+      const reservation = await reserveIfFreePlan({ shop: session.shop, productCount: images.length, admin });
+      if (!reservation.ok) {
+        return {
+          ok: false,
+          code: reservation.code || "FREE_LIMIT_EXCEEDED",
+          billing: { free: reservation.free },
+          error: `These products have ${images.length} images missing ALT text, but your Free plan has ${reservation.free?.remaining ?? 0} generation(s) left this month.`,
+        };
+      }
+    }
+    const job = await createAltTextJob({ shop: session.shop, seed: { language, settings: { ...settings, source: "seo_audit" } }, images, usageReserved: !billing.isPro });
     await enqueueSeoJob(job.id, "generate");
     return { ok: true, intent, jobId: job.id };
   }
@@ -328,9 +338,9 @@ export default function SeoAuditPage() {
                 <Button onClick={selectCurrentPage}>{isTurkish ? "Bu sayfayı seç" : "Select this page"}</Button>
                 <Button onClick={selectFirstTen}>{isTurkish ? "İlk 10'u seç" : "Select first 10"}</Button>
                 {selectedRows.length ? <Button variant="plain" onClick={() => { setSelected(new Set()); setSelectionScope("none"); }}>{isTurkish ? "Seçimi temizle" : "Clear selection"}</Button> : null}
-                <Tooltip content={billing.isPro ? "Generate ALT text only for selected products with missing image ALT text." : "Image ALT generation requires the Pro plan."}>
+                <Tooltip content={billing.isPro ? "Generate ALT text only for selected products with missing image ALT text." : "Each image uses one of your monthly Free plan generations."}>
                   <span>
-                    <Button onClick={() => submit("generate_missing_alt")} disabled={!selectedAltRows.length || !missingAltCount || !billing.isPro || fetcher.state !== "idle"}>{isTurkish ? "Eksik ALT üret" : "Generate missing ALT"}{!billing.isPro ? " (Pro)" : ""}</Button>
+                    <Button onClick={() => submit("generate_missing_alt")} disabled={!selectedAltRows.length || !missingAltCount || fetcher.state !== "idle"}>{isTurkish ? "Eksik ALT üret" : "Generate missing ALT"}</Button>
                   </span>
                 </Tooltip>
                 <Tooltip content="Create SEO title and description drafts for the selected products.">
