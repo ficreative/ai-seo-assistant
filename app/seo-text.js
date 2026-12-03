@@ -22,6 +22,19 @@ export function truncateAtWord(text, maxChars) {
   return cut.replace(/[\s,;:\-–—|/]+$/u, "").trim();
 }
 
+/** Hide credentials before logging a Redis connection string. */
+export function redactRedisUrl(url) {
+  const value = String(url || "");
+  try {
+    const parsed = new URL(value);
+    if (parsed.password) parsed.password = "***";
+    if (parsed.username && parsed.username !== "default") parsed.username = "***";
+    return parsed.toString();
+  } catch {
+    return value ? "<unparseable>" : "";
+  }
+}
+
 /** Extra product facts passed to the model so metadata is specific rather than generic. */
 export function buildProductContextLines({ vendor, productType, tags } = {}) {
   const cleanTags = (Array.isArray(tags) ? tags : [])

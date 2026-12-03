@@ -21,7 +21,6 @@ import {
   Select,
   Pagination,
   Thumbnail,
-  Toast,
 } from "@shopify/polaris";
 
 function countImages(products) {
@@ -54,7 +53,6 @@ export function SeoToolsWorkspace({
   const [imagePage, setImagePage] = useState(1);
   const [articlePreview, setArticlePreview] = useState(null);
   const [tableDensity, setTableDensity] = useState("comfortable");
-  const [toast, setToast] = useState(null);
   const [lastRefreshAt, setLastRefreshAt] = useState(() => new Date());
   useEffect(() => {
     setLastRefreshAt(new Date());
@@ -113,7 +111,17 @@ export function SeoToolsWorkspace({
       blogStatusTab !== "all" && { label: `${isTurkish ? "Yayın" : "Status"}: ${blogStatusTab}`, clear: () => onBlogStatusChange("all") },
     ] : []),
   ].filter(Boolean);
-  const notify = (content, action) => setToast({ content, action });
+  // App Bridge toast works inside the Shopify Admin without a Polaris <Frame>.
+  const notify = (content, action) => {
+    try {
+      window.shopify?.toast?.show(content, {
+        duration: 4000,
+        ...(action ? { action: action.content, onAction: action.onAction } : {}),
+      });
+    } catch {
+      // Toasts are informational only; never break the page if App Bridge is unavailable.
+    }
+  };
   const excludeItem = (ids, id, onChange, label) => {
     const previous = [...ids];
     const next = ids.filter((item) => String(item) !== String(id));
@@ -197,7 +205,6 @@ export function SeoToolsWorkspace({
       <Modal open={Boolean(articlePreview)} onClose={() => setArticlePreview(null)} title={isTurkish ? "Blog SEO önizlemesi" : "Blog SEO preview"} primaryAction={{ content: isTurkish ? "Kapat" : "Close", onAction: () => setArticlePreview(null) }}><Modal.Section><BlockStack gap="200"><Text as="h3" variant="headingMd">{articlePreview?.title}</Text><Text as="p" variant="bodySm" tone="subdued">{articlePreview?.blogTitle || "—"} · {articlePreview?.author || "—"} · {articlePreview?.wordCount || 0} {isTurkish ? "kelime" : "words"}</Text><Divider /><Text as="p" tone={articlePreview?.seoTitle ? undefined : "subdued"}>{articlePreview?.seoTitle || (isTurkish ? "Meta title eksik" : "Meta title missing")}</Text><Text as="p" tone={articlePreview?.seoDescription ? undefined : "subdued"}>{articlePreview?.seoDescription || (isTurkish ? "Meta description eksik" : "Meta description missing")}</Text></BlockStack></Modal.Section></Modal>
       <Modal open={isImagePreviewOpen} onClose={onCloseImagePreview} title={isTurkish ? "Görsel ayrıntıları" : "Image details"} primaryAction={{ content: isTurkish ? "ALT kaydet" : "Save ALT", onAction: onSaveImageAlt, loading: imageSaveLoading }} secondaryActions={[{ content: isTurkish ? "Kapat" : "Close", onAction: onCloseImagePreview }]}><Modal.Section><BlockStack gap="300"><Thumbnail source={imagePreviewRow?.url} alt={imagePreviewRow?.productTitle || "Image"} size="large" /><Text as="p" fontWeight="semibold">{imagePreviewRow?.productTitle}</Text><TextField label={isTurkish ? "Mevcut ALT metni" : "Current ALT text"} value={imageAltDraft} onChange={setImageAltDraft} autoComplete="off" /></BlockStack></Modal.Section></Modal>
       {generationJob ? <Banner tone="info"><BlockStack gap="200"><Text as="p">{generationJob.processed} / {generationJob.total} {isTurkish ? "öğe işlendi" : "items processed"}</Text><ProgressBar progress={generationJob.progress} /><Button variant="primary" onClick={onGenerationHistory}>{isTurkish ? "Üretim geçmişine git" : "Go to Generation History"}</Button></BlockStack></Banner> : null}
-      {toast ? <Toast content={toast.content} action={toast.action} onDismiss={() => setToast(null)} duration={4000} /> : null}
     </>
   );
 }

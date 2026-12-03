@@ -1,4 +1,4 @@
-export const SEO_PROMPT_VERSION = process.env.SEO_PROMPT_VERSION || "2026-08-02.v2";
+export const SEO_PROMPT_VERSION = process.env.SEO_PROMPT_VERSION || "2026-12-03.v3";
 
 export function modelForJob(jobType) {
   if (jobType === "ALT_TEXT_IMAGES") {

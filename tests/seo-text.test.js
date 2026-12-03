@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildProductContextLines, isLanguageMismatch, truncateAtWord } from "../app/seo-text.js";
+import { buildProductContextLines, isLanguageMismatch, redactRedisUrl, truncateAtWord } from "../app/seo-text.js";
 import { defaultOutputLanguage, resolveOutputLanguage } from "../app/output-language.js";
 
 test("truncateAtWord never cuts a word in half", () => {
@@ -41,4 +41,11 @@ test("buildProductContextLines includes vendor, type and a capped tag list", () 
   assert.equal(lines[1], "Product type: T-Shirt");
   assert.equal(lines[2].split(", ").length, 15);
   assert.deepEqual(buildProductContextLines({}), []);
+});
+
+test("redactRedisUrl hides the password", () => {
+  assert.equal(redactRedisUrl("redis://:s3cret@redis:6379/0"), "redis://:***@redis:6379/0");
+  assert.equal(redactRedisUrl("rediss://default:s3cret@host:6379"), "rediss://default:***@host:6379");
+  assert.equal(redactRedisUrl("redis://127.0.0.1:6379"), "redis://127.0.0.1:6379");
+  assert.equal(redactRedisUrl(""), "");
 });

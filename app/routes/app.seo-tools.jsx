@@ -1683,6 +1683,9 @@ const filteredBlogArticles = useMemo(() => {
   useEffect(() => {
     if (suppressUrlSyncRef.current) return;
     if (selectedTab !== "products") return;
+    // The user may have just switched tabs; loader data (selectedTab) lags behind the URL.
+    // Never write this tab's filters back while the URL already points at another tab.
+    if ((searchParams.get("tab") || "products") !== "products") return;
 
     if (productsUrlSyncTimerRef.current) clearTimeout(productsUrlSyncTimerRef.current);
 
@@ -1754,6 +1757,9 @@ const filteredBlogArticles = useMemo(() => {
   useEffect(() => {
     if (suppressUrlSyncRef.current) return;
     if (selectedTab !== "articles") return;
+    // The user may have just switched tabs; loader data (selectedTab) lags behind the URL.
+    // Never write this tab's filters back while the URL already points at another tab.
+    if ((searchParams.get("tab") || "products") !== "articles") return;
 
     if (blogUrlSyncTimerRef.current) clearTimeout(blogUrlSyncTimerRef.current);
     blogUrlSyncTimerRef.current = setTimeout(() => {

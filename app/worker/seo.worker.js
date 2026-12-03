@@ -6,7 +6,7 @@ import prisma from "../db.server.js";
 import { unauthenticated } from "../shopify.server.js";
 import { reserveIfFreePlan } from "../billing.gating.server.js";
 import { initSentry, captureException } from "../utils/sentry.server.js";
-import { isLanguageMismatch, truncateAtWord, buildProductContextLines } from "../seo-text.js";
+import { isLanguageMismatch, truncateAtWord, buildProductContextLines, redactRedisUrl } from "../seo-text.js";
 
 const QUEUE_NAME = "seo-jobs";
 
@@ -568,7 +568,7 @@ async function generateSeoForProduct({ title, descriptionText, language, setting
   const titleMaxChars = Math.max(
     20,
     Number.parseInt(String(settings?.titleMaxChars || ""), 10) ||
-      (maxLength === "short" ? 55 : maxLength === "long" ? 70 : 70),
+      (maxLength === "short" ? 50 : maxLength === "long" ? 70 : 60),
   );
   const descriptionMaxChars = Math.max(
     60,
@@ -2143,7 +2143,7 @@ export function startSeoWorker() {
   initSentry();
   // eslint-disable-next-line no-console
   console.log(
-    `[worker] SEO Worker started… queue="${QUEUE_NAME}" redis="${process.env.REDIS_URL || ""}"`
+    `[worker] SEO Worker started… queue="${QUEUE_NAME}" redis="${redactRedisUrl(process.env.REDIS_URL)}"`
   );
 
   const worker = new Worker(

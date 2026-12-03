@@ -156,7 +156,7 @@ export default function Settings() {
       bannedWords: "", // comma-separated
       allowEmojis: false,
       capitalization: "titlecase", // titlecase | sentence | uppercase | none
-      titleMaxChars: "70",
+      titleMaxChars: "60",
       descriptionMaxChars: "160",
 
       // Optional templates (use placeholders: {productTitle}, {brand}, {keyword})
@@ -387,7 +387,7 @@ export default function Settings() {
                   <TextField
                     label={isTurkish ? "SEO başlığı maksimum karakter" : "SEO title max chars"}
                     type="number"
-                    value={String(form.titleMaxChars || "70")}
+                    value={String(form.titleMaxChars || "60")}
                     onChange={set("titleMaxChars")}
                     autoComplete="off"
                     error={validationErrors.titleMaxChars}
