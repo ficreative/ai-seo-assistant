@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200" width="1200" height="1200"><defs>
+  <radialGradient id="bg" cx="50%" cy="38%" r="75%"><stop offset="0" stop-color="#132A4A"/><stop offset="1" stop-color="#070F1F"/></radialGradient>
+  <linearGradient id="glow" gradientUnits="userSpaceOnUse" x1="250" y1="950" x2="950" y2="250"><stop offset="0" stop-color="#8B5CF6"/><stop offset=".5" stop-color="#38BDF8"/><stop offset="1" stop-color="#34D399"/></linearGradient>
+  <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="22" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs><rect width="1200" height="1200" fill="url(#bg)"/><g filter="url(#soft)">
+    <path d="M300 900 L480 330 h90 L750 900" fill="none" stroke="url(#glow)" stroke-width="100" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M385 715 h280" stroke="url(#glow)" stroke-width="90" stroke-linecap="round"/>
+    <path d="M880 470 v430" stroke="url(#glow)" stroke-width="100" stroke-linecap="round"/>
+    <path fill="#34D399" d="M880 195 C903.1 276.9 903.1 276.9 985 300 C903.1 323.1 903.1 323.1 880 405 C856.9 323.1 856.9 323.1 775 300 C856.9 276.9 856.9 276.9 880 195Z"/></g></svg>

@@ -4,7 +4,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { icons } from "./icons.mjs";
+import { icons as v1 } from "./icons.mjs";
+import { icons as v2 } from "./icons-v2.mjs";
+
+// ROUND=2 renders the second set of concepts.
+const icons = process.env.ROUND === "2" ? v2 : v1;
 
 const run = promisify(execFile);
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -30,11 +34,11 @@ for (const [name, svg] of Object.entries(icons)) {
 }
 
 const dataUri = (svg) => `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-const labels = { "a-spark-lens": "A · Spark lens", "b-snippet": "B · Search snippet", "c-check-image": "C · Image check" };
+const labels = { "a-spark-lens": "A · Spark lens", "b-snippet": "B · Search snippet", "c-check-image": "C · Image check", "d-neural-lens": "D · Neural lens", "e-cart-lens": "E · Cart lens", "f-bag-search": "F · Bag search", "g-ai-monogram": "G · AI monogram" };
 const cards = Object.entries(icons).map(([name, svg]) => `
   <div class="col">
     <div class="label">${labels[name]}</div>
-    <img src="${dataUri(svg)}" width="240" height="240" style="border-radius:52px">
+    <img src="${dataUri(svg)}" width="200" height="200" style="border-radius:44px">
     <div class="row">
       <img src="${dataUri(svg)}" width="48" height="48" style="border-radius:11px">
       <div><div class="t">AI SEO Assistant</div><div class="s">AI meta titles, descriptions and ALT text</div></div>
@@ -42,12 +46,12 @@ const cards = Object.entries(icons).map(([name, svg]) => `
     <div class="row dark"><img src="${dataUri(svg)}" width="28" height="28" style="border-radius:7px"><span>AI SEO Assistant</span></div>
   </div>`).join("");
 const sheet = body(`<div class="wrap">${cards}</div>`, `font-family:Inter,-apple-system,sans-serif;background:#F4F6F5;width:1600px;height:900px}
-  .wrap{display:flex;gap:40px;justify-content:center;align-items:center;height:900px}
-  .col{background:#fff;border-radius:24px;padding:40px;width:400px;display:flex;flex-direction:column;align-items:center;gap:30px;box-shadow:0 10px 30px rgba(0,0,0,.06)}
+  .wrap{display:flex;gap:24px;justify-content:center;align-items:center;height:900px}
+  .col{background:#fff;border-radius:24px;padding:26px;width:300px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:30px;box-shadow:0 10px 30px rgba(0,0,0,.06)}
   .label{font-size:24px;font-weight:700;color:#10231C}
   .row{display:flex;gap:14px;align-items:center;width:100%;padding:14px;border:1px solid #E3E5E8;border-radius:14px;box-sizing:border-box}
   .row.dark{background:#1A1A1A;color:#fff;border-color:#1A1A1A;font-size:15px;font-weight:600}
-  .t{font-weight:700;font-size:17px;color:#10231C}.s{font-size:13px;color:#5C6B64;margin-top:3px}
+  .t{font-weight:700;font-size:17px;color:#10231C}.s{font-size:12px;color:#5C6B64;margin-top:3px}
   body{margin:0`);
-await shot(sheet, `${out}/comparison.png`, 1600, 900);
+await shot(sheet, `${out}/comparison${process.env.ROUND === "2" ? "-v2" : ""}.png`, 1600, 900);
 console.log("done");
