@@ -1,5 +1,6 @@
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
+import { deleteShopData } from "../compliance.server.js";
 
 /**
  * Mandatory compliance webhook: shop/redact
@@ -14,19 +15,7 @@ export const action = async ({ request }) => {
 
   // Best-effort cleanup for our app data. Always return 200 so Shopify marks it received.
   try {
-    await db.$transaction([
-      // App billing record (mock for now)
-      db.billingSubscription.deleteMany({ where: { shop } }),
-
-      // Free plan usage counters
-      db.freePlanUsageMonthly.deleteMany({ where: { shop } }),
-
-      // SEO jobs (cascades to SeoJobItem via onDelete: Cascade)
-      db.seoJob.deleteMany({ where: { shop } }),
-
-      // OAuth sessions
-      db.session.deleteMany({ where: { shop } }),
-    ]);
+    await deleteShopData(db, shop);
   } catch (e) {
     console.error("shop/redact cleanup error:", e);
   }

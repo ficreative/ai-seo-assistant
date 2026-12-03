@@ -21,6 +21,16 @@ const connection = { url: getRedisUrl() };
 // This prevents parallel generation/publish jobs within the same store,
 // which can cause rate limits, UI confusion, and "stuck" progress.
 const redis = new Redis(getRedisUrl(), { maxRetriesPerRequest: null });
+let lastRedisErrorLogAt = 0;
+redis.on("error", (error) => {
+  const now = Date.now();
+  if (now - lastRedisErrorLogAt < 30_000) return;
+  lastRedisErrorLogAt = now;
+  const message = /WRONGPASS/i.test(String(error?.message || ""))
+    ? "Redis authentication failed. Check REDIS_URL credentials."
+    : String(error?.message || error || "Redis connection failed");
+  console.error(`[worker] ${message}`);
+});
 
 const SHOP_LOCK_TTL_MS = Number(process.env.SHOP_LOCK_TTL_MS || 15 * 60_000); // 15 min
 const SHOP_LOCK_RETRY_DELAY_MS = Number(process.env.SHOP_LOCK_RETRY_DELAY_MS || 10_000); // 10 sec
@@ -382,7 +392,7 @@ async function shopifyGraphqlJsonWithRetry({ admin, query, variables, label = "S
  * - onAttempt(attemptNumber)
  * - onRetry({ attemptNumber, waitMs, reason })
  */
-async function openAiChatJson({ sys, user, max_tokens = 220, onAttempt, onRetry }) {
+async function openAiChatJson({ sys, user, max_tokens = 220, onAttempt, onRetry, onUsage }) {
   const key = process.env.OPENAI_API_KEY || "";
   if (!key) throw new Error("OPENAI_API_KEY is not set on the server.");
 
@@ -439,6 +449,17 @@ async function openAiChatJson({ sys, user, max_tokens = 220, onAttempt, onRetry 
       const data = await resp.json();
       const content = data?.choices?.[0]?.message?.content || "{}";
 
+      if (typeof onUsage === "function") {
+        try {
+          await onUsage({
+            model: data?.model || model,
+            inputTokens: Number(data?.usage?.prompt_tokens || 0),
+            outputTokens: Number(data?.usage?.completion_tokens || 0),
+            visionInputs: 0,
+          });
+        } catch {}
+      }
+
       try {
         return JSON.parse(content);
       } catch {
@@ -485,7 +506,88 @@ async function openAiChatJson({ sys, user, max_tokens = 220, onAttempt, onRetry 
   throw lastErr || new Error("OpenAI request failed.");
 }
 
-async function generateSeoForProduct({ title, descriptionText, language, settings, onAttempt, onRetry }) {
+async function openAiVisionJson({ sys, user, imageUrl, maxOutputTokens = 180, onAttempt, onRetry, onUsage }) {
+  const key = process.env.OPENAI_API_KEY || "";
+  if (!key) throw new Error("OPENAI_API_KEY is not set on the server.");
+  const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com").replace(/\/$/, "");
+  const model = process.env.OPENAI_VISION_MODEL || "gpt-5.6-terra";
+  const maxAttempts = Number(process.env.OPENAI_MAX_ATTEMPTS || 3);
+  const baseBackoffMs = Number(process.env.OPENAI_BACKOFF_BASE_MS || 1000);
+  let lastErr;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (typeof onAttempt === "function") try { await onAttempt(attempt); } catch {}
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), Number(process.env.OPENAI_TIMEOUT_MS || 60_000));
+      const resp = await fetch(`${baseUrl}/v1/responses`, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          store: false,
+          reasoning: { effort: "none" },
+          instructions: sys,
+          input: [{ role: "user", content: [
+            { type: "input_text", text: user },
+            { type: "input_image", image_url: imageUrl, detail: process.env.OPENAI_VISION_DETAIL || "low" },
+          ] }],
+          max_output_tokens: maxOutputTokens,
+          text: { format: { type: "json_schema", name: "alt_text_result", strict: true, schema: {
+            type: "object", properties: { altText: { type: "string" } }, required: ["altText"], additionalProperties: false,
+          } } },
+        }),
+      }).finally(() => clearTimeout(timeout));
+
+      if (!resp.ok) {
+        const bodyMsg = await parseOpenAiErrorBody(resp);
+        const cls = classifyOpenAiFailure({ status: resp.status, message: bodyMsg });
+        const err = new Error(`${cls.userMessage}${bodyMsg ? ` Details: ${bodyMsg}` : ""}`);
+        err.status = resp.status;
+        err.isTransient = cls.isTransient;
+        err.userMessage = cls.userMessage;
+        err.retryAfter = Number(resp.headers.get("retry-after") || 0);
+        throw err;
+      }
+
+      const data = await resp.json();
+      const outputText = (data?.output || []).flatMap((entry) => entry?.content || []).find((entry) => entry?.type === "output_text")?.text || "{}";
+      if (typeof onUsage === "function") try {
+        await onUsage({ model: data?.model || model, inputTokens: Number(data?.usage?.input_tokens || 0), outputTokens: Number(data?.usage?.output_tokens || 0), visionInputs: 1 });
+      } catch {}
+      try { return JSON.parse(outputText); } catch {
+        const err = new Error("OpenAI returned non-JSON content.");
+        err.isTransient = true;
+        err.userMessage = "OpenAI returned an invalid response.";
+        throw err;
+      }
+    } catch (e) {
+      lastErr = e;
+      const cls = classifyOpenAiFailure({ status: e?.status, message: e?.message, name: e?.name });
+      const isTransient = Boolean(e?.isTransient ?? cls.isTransient);
+      if (!isTransient || attempt >= maxAttempts) throw new Error(String(e?.userMessage || cls.userMessage || e?.message || e));
+      const waitMs = e?.retryAfter ? Math.max(e.retryAfter * 1000, 1000) : computeBackoffMs(attempt, baseBackoffMs);
+      if (typeof onRetry === "function") try { await onRetry({ attemptNumber: attempt, waitMs, reason: String(e?.userMessage || cls.userMessage || e?.message || "transient error") }); } catch {}
+      await sleep(waitMs);
+    }
+  }
+  throw lastErr || new Error("OpenAI request failed.");
+}
+
+async function recordAiUsage(jobId, { model, inputTokens, outputTokens, visionInputs = 0 }) {
+  await prisma.seoJob.update({
+    where: { id: jobId },
+    data: {
+      aiModel: model || undefined,
+      inputTokens: { increment: Math.max(0, Math.floor(Number(inputTokens || 0))) },
+      outputTokens: { increment: Math.max(0, Math.floor(Number(outputTokens || 0))) },
+      visionInputCount: { increment: Math.max(0, Math.floor(Number(visionInputs || 0))) },
+    },
+  });
+}
+
+async function generateSeoForProduct({ title, descriptionText, language, settings, onAttempt, onRetry, onUsage }) {
   const lang = sanitizeLanguage(language);
   const brand = String(settings?.brandName || "").trim();
   const tone = String(settings?.tone || "default").trim();
@@ -567,7 +669,7 @@ async function generateSeoForProduct({ title, descriptionText, language, setting
     .filter(Boolean)
     .join("\n");
 
-  const out = await openAiChatJson({ sys, user, max_tokens: 220, onAttempt, onRetry });
+  const out = await openAiChatJson({ sys, user, max_tokens: 220, onAttempt, onRetry, onUsage });
   let seoTitle = String(out?.seoTitle || "");
   let seoDescription = String(out?.seoDescription || "");
 
@@ -698,6 +800,7 @@ async function rewriteAltTextProductFocused({
 }
 
 async function generateAltTextForImage({
+  imageUrl,
   productTitle,
   productDescriptionText,
   currentAltText,
@@ -705,6 +808,7 @@ async function generateAltTextForImage({
   settings,
   onAttempt,
   onRetry,
+  onUsage,
 }) {
   const lang = sanitizeLanguage(language);
   const brand = String(settings?.brandName || "").trim();
@@ -768,18 +872,18 @@ async function generateAltTextForImage({
     "Generate one SEO-focused ALT text for a Shopify product image.",
     "",
     "Core rule:",
-    "The ALT text must describe the PRODUCT and its use case, not the image scene.",
+    "Describe the product that is actually visible in this image, using product context only to identify it accurately.",
     "",
     "Required behavior:",
     "- Start with or include the exact product title when it is meaningful.",
     "- Mention the product type clearly.",
-    "- Mention the main use case, audience, category, or benefit only when it is supported by the product title or product context.",
+    "- Mention visible color, material, variant, angle, or use context only when clearly visible and useful to distinguish this image.",
+    "- Mention the main use case, audience, category, or benefit only when supported by the image or product context.",
     "- If product context is weak, still create a product-focused ALT text using the product title and product type.",
     "- Keep it natural, concise, and useful for SEO and accessibility.",
     "",
     "Avoid completely:",
-    "- Do not describe background, colors, camera angle, packaging, layout, design details, graphic design, scene, surface, or how the product is displayed.",
-    "- Do not use words like background, arka plan, zemin, renk, renklerde, tasarım, detay, sergileniyor, görüntüleniyor, fotoğraf, görsel, ambalaj, packaging, displayed, shown, design.",
+    "- Do not lead with irrelevant background, photography, layout, or display details.",
     "- Do not say image of, photo of, picture of, product image, görseli, fotoğrafı, ambalajı.",
     "- Do not use salesy language.",
     "- Do not keyword-stuff.",
@@ -801,13 +905,10 @@ async function generateAltTextForImage({
     .filter(Boolean)
     .join("\n");
 
-  const out = await openAiChatJson({
-    sys,
-    user,
-    max_tokens: 140,
-    onAttempt,
-    onRetry,
-  });
+  const hasUsableImage = /^https:\/\//i.test(String(imageUrl || ""));
+  const out = hasUsableImage
+    ? await openAiVisionJson({ sys, user, imageUrl, maxOutputTokens: 180, onAttempt, onRetry, onUsage })
+    : await openAiChatJson({ sys, user, max_tokens: 140, onAttempt, onRetry, onUsage });
 
   let altText = String(out?.altText || "").trim();
 
@@ -829,7 +930,7 @@ async function generateAltTextForImage({
     .replace(/\s+/g, " ")
     .trim();
 
-  if (hasImageCompositionTerms(altText)) {
+  if (!hasUsableImage && hasImageCompositionTerms(altText)) {
     const rewrittenAltText = await rewriteAltTextProductFocused({
       altText,
       productTitle,
@@ -849,7 +950,7 @@ async function generateAltTextForImage({
     }
   }
 
-  if (hasImageCompositionTerms(altText)) {
+  if (!hasUsableImage && hasImageCompositionTerms(altText)) {
     const fallbackTitle = String(productTitle || "").trim();
     const lowerTitle = fallbackTitle.toLowerCase();
 
@@ -1209,6 +1310,81 @@ async function updateProductSeo(
   if (errs.length) throw new Error(errs.map((e) => e.message).join(" | "));
 }
 
+async function fetchProductSeoSnapshot(admin, id) {
+  const response = await withTimeout(admin.graphql(`#graphql
+    query ProductSeoSnapshot($id: ID!) {
+      product(id: $id) {
+        seo { title description }
+        titleTag: metafield(namespace: "global", key: "title_tag") { value }
+        descriptionTag: metafield(namespace: "global", key: "description_tag") { value }
+      }
+    }
+  `, { variables: { id } }), 30_000, "Shopify GraphQL ProductSeoSnapshot");
+  const json = await withTimeout(response.json(), 30_000, "Shopify GraphQL ProductSeoSnapshot json");
+  const product = json?.data?.product;
+  return {
+    seoTitle: String(product?.titleTag?.value || product?.seo?.title || ""),
+    seoDescription: String(product?.descriptionTag?.value || product?.seo?.description || ""),
+  };
+}
+
+async function restoreSeoMetafields(
+  admin,
+  ownerId,
+  seoTitle,
+  seoDescription,
+  { metaTitle = true, metaDescription = true, onAttempt, onRetry, onThrottle } = {},
+) {
+  const title = String(seoTitle ?? "").trim();
+  const description = String(seoDescription ?? "").trim();
+  const toSet = [];
+  const toDelete = [];
+
+  if (metaTitle) {
+    if (title) toSet.push({ ownerId, namespace: "global", key: "title_tag", type: "single_line_text_field", value: title });
+    else toDelete.push({ ownerId, namespace: "global", key: "title_tag" });
+  }
+  if (metaDescription) {
+    if (description) toSet.push({ ownerId, namespace: "global", key: "description_tag", type: "single_line_text_field", value: description });
+    else toDelete.push({ ownerId, namespace: "global", key: "description_tag" });
+  }
+
+  if (toSet.length) {
+    const setJson = await shopifyGraphqlJsonWithRetry({
+      admin,
+      query: `#graphql
+        mutation RestoreSeoMetafields($metafields: [MetafieldsSetInput!]!) {
+          metafieldsSet(metafields: $metafields) { userErrors { field message } }
+        }
+      `,
+      variables: { metafields: toSet },
+      label: `Shopify GraphQL restoreSeoMetafields set (ownerId=${ownerId})`,
+      onAttempt, onRetry, onThrottle,
+    });
+    const errors = setJson?.data?.metafieldsSet?.userErrors || [];
+    if (errors.length) throw new Error(errors.map((error) => error.message).join(" | "));
+  }
+
+  if (toDelete.length) {
+    const deleteJson = await shopifyGraphqlJsonWithRetry({
+      admin,
+      query: `#graphql
+        mutation DeleteEmptySeoMetafields($metafields: [MetafieldIdentifierInput!]!) {
+          metafieldsDelete(metafields: $metafields) {
+            deletedMetafields { ownerId namespace key }
+            userErrors { field message }
+          }
+        }
+      `,
+      variables: { metafields: toDelete },
+      label: `Shopify GraphQL restoreSeoMetafields delete (ownerId=${ownerId})`,
+      onAttempt, onRetry, onThrottle,
+    });
+    const errors = deleteJson?.data?.metafieldsDelete?.userErrors || [];
+    if (errors.length) throw new Error(errors.map((error) => error.message).join(" | "));
+  }
+}
+
 async function updateProductMediaAltText(admin, productId, mediaId, altText, { onAttempt, onRetry, onThrottle } = {}) {
   const mutation = `#graphql
     mutation ProductUpdateMedia($productId: ID!, $media: [UpdateMediaInput!]!) {
@@ -1347,11 +1523,13 @@ async function processGenerate(job) {
         const descText = productContextParts.filter(Boolean).join("\n");
 
         const out = await generateAltTextForImage({
+          imageUrl: item.imageUrl,
           productTitle: title,
           productDescriptionText: descText,
           currentAltText: item.seoDescription || "",
           language,
           settings,
+          onUsage: (usage) => recordAiUsage(job.id, usage),
           onAttempt: async (attempt) => {
             await prisma.seoJobItem.update({
               where: { id: item.id },
@@ -1447,6 +1625,7 @@ async function processGenerate(job) {
               data: { totalRetryWaitMs: { increment: Math.max(0, Number(waitMs || 0)) } },
             });
           },
+          onUsage: (usage) => recordAiUsage(job.id, usage),
         });
 
         await prisma.seoJobItem.update({
@@ -1518,6 +1697,7 @@ async function processGenerate(job) {
             data: { lastError: msg },
           });
           },
+          onUsage: (usage) => recordAiUsage(job.id, usage),
         });
 
         const seoTitle = job.metaTitle ? out.seoTitle : item.seoTitle;
@@ -1617,7 +1797,11 @@ async function processPublish(job) {
 
     await prisma.seoJobItem.update({
       where: { id: item.id },
-      data: { publishStatus: "running", publishError: null },
+      data: {
+        publishStatus: "running",
+        publishError: null,
+        ...(item.restorePrevious ? { rollbackStatus: "running", rollbackError: null } : {}),
+      },
     });
 
     try {
@@ -1652,11 +1836,15 @@ async function processPublish(job) {
         if (!productId) throw new Error("Missing productId for IMAGE item");
         if (!mediaId) throw new Error("Missing mediaId for IMAGE item");
 
+        if (!item.restorePrevious) {
+          await prisma.seoJobItem.update({ where: { id: item.id }, data: { previousAltText: String(item.seoDescription || ""), rollbackStatus: "idle", rollbackError: null, rolledBackAt: null } });
+        }
+
         await updateProductMediaAltText(
           admin,
           productId,
           mediaId,
-          String(item.seoTitle || ""),
+          String(item.restorePrevious ? item.previousAltText || "" : item.seoTitle || ""),
           {
             onAttempt: async (attemptNumber) => {
               await prisma.seoJobItem.update({
@@ -1697,12 +1885,18 @@ async function processPublish(job) {
           const articleId = String(item.targetId || item.productId || "");
           if (!articleId) throw new Error("Missing articleId for BLOG_ARTICLE item");
 
-          await updateArticleSeoMetafields(
-            admin,
-            articleId,
-            item.seoTitle || "",
-            item.seoDescription || "",
-            {
+          if (!item.restorePrevious) {
+            const liveArticle = await fetchArticle(admin, articleId);
+            await prisma.seoJobItem.update({
+              where: { id: item.id },
+              data: {
+                previousSeoTitle: String(liveArticle?.titleTag?.value || ""),
+                previousSeoDescription: String(liveArticle?.descriptionTag?.value || ""),
+                rollbackStatus: "idle", rollbackError: null, rolledBackAt: null,
+              },
+            });
+          }
+          const articlePublishOptions = {
               metaTitle: Boolean(job?.metaTitle ?? true),
               metaDescription: Boolean(job?.metaDescription ?? true),
               onAttempt: async (attemptNumber) => {
@@ -1737,15 +1931,25 @@ async function processPublish(job) {
                 console.log("[publish-retry]", job.id, articleId, msg, reason ? `(${reason})` : "");
               },
               onThrottle,
-            }
-          );
+            };
+          if (item.restorePrevious) {
+            await restoreSeoMetafields(admin, articleId, item.previousSeoTitle || "", item.previousSeoDescription || "", articlePublishOptions);
+          } else {
+            await updateArticleSeoMetafields(admin, articleId, item.seoTitle || "", item.seoDescription || "", articlePublishOptions);
+          }
         } else {
-          await updateProductSeo(
-            admin,
-            item.productId,
-            item.seoTitle || "",
-            item.seoDescription || "",
-            {
+          if (!item.restorePrevious) {
+            const liveProduct = await fetchProductSeoSnapshot(admin, item.productId);
+            await prisma.seoJobItem.update({
+              where: { id: item.id },
+              data: {
+                previousSeoTitle: liveProduct.seoTitle,
+                previousSeoDescription: liveProduct.seoDescription,
+                rollbackStatus: "idle", rollbackError: null, rolledBackAt: null,
+              },
+            });
+          }
+          const productPublishOptions = {
               metaTitle: Boolean(job?.metaTitle ?? true),
               metaDescription: Boolean(job?.metaDescription ?? true),
               onAttempt: async (attemptNumber) => {
@@ -1779,14 +1983,28 @@ async function processPublish(job) {
                 console.log("[publish-retry]", job.id, item.productId, msg, reason ? `(${reason})` : "");
               },
               onThrottle,
-            }
-          );
+            };
+          if (item.restorePrevious) {
+            await restoreSeoMetafields(admin, item.productId, item.previousSeoTitle || "", item.previousSeoDescription || "", productPublishOptions);
+          } else {
+            await updateProductSeo(admin, item.productId, item.seoTitle || "", item.seoDescription || "", productPublishOptions);
+          }
         }
       }
 
       await prisma.seoJobItem.update({
         where: { id: item.id },
-        data: isImageJob
+        data: item.restorePrevious
+          ? {
+              publishStatus: "success",
+              publishError: null,
+              restorePrevious: false,
+              rollbackStatus: "success",
+              rollbackError: null,
+              rolledBackAt: new Date(),
+              ...(isImageJob ? { seoDescription: String(item.previousAltText || "") } : {}),
+            }
+          : isImageJob
           ? {
               publishStatus: "success",
               publishedAt: new Date(),
@@ -1805,7 +2023,11 @@ async function processPublish(job) {
     } catch (e) {
       await prisma.seoJobItem.update({
         where: { id: item.id },
-        data: { publishStatus: "failed", publishError: String(e?.message || e) },
+        data: {
+          publishStatus: "failed",
+          publishError: String(e?.message || e),
+          ...(item.restorePrevious ? { rollbackStatus: "failed", rollbackError: String(e?.message || e) } : {}),
+        },
       });
 
       await prisma.seoJob.update({
@@ -2080,7 +2302,31 @@ export function startSeoWorker() {
 }
 
 if (process.argv?.[1]?.includes("seo.worker.js")) {
-  startSeoWorker();
+  const worker = startSeoWorker();
+  let stopping = false;
+
+  const shutdown = async (signal) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`[worker] ${signal} received, shutting down gracefully…`);
+
+    const forceExit = setTimeout(() => process.exit(1), 25_000);
+    forceExit.unref();
+
+    try {
+      await worker.close();
+      await redis.quit();
+      await prisma.$disconnect();
+      clearTimeout(forceExit);
+      process.exit(0);
+    } catch (err) {
+      console.error("[worker] graceful shutdown failed:", err);
+      process.exit(1);
+    }
+  };
+
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
 }
 
 
@@ -2153,9 +2399,7 @@ async function resolveArticleMutationId(admin, rawId, { onAttempt, onRetry } = {
   }
 
   // Also try normalized forms
-  try {
-    candidates.push(toArticleGid(s));
-  } catch {}
+  candidates.push(normalizeArticleOwnerId(s));
   // De-dupe
   const uniq = Array.from(new Set(candidates.filter(Boolean)));
 
@@ -2230,5 +2474,3 @@ async function updateArticleSeo(admin, { articleId, seoTitle, seoDescription, on
     seo: { title: String(seoTitle || ""), description: String(seoDescription || "") },
   };
 }
-
-

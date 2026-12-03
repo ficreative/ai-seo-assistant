@@ -10,6 +10,7 @@ import prisma from "./db.server.js";
 import shopify from "./shopify.server.js";
 import crypto from "crypto";
 import { enqueueSeoJob, removeSeoQueueJob } from "./queue.server.js";
+import { modelForJob, SEO_PROMPT_VERSION } from "./ai-config.server.js";
 
 /**
  * Offline session'ı bul.
@@ -62,6 +63,8 @@ export async function createGenerateJob({ shop, seed, productIds, productTitlesB
       shop,
       status: "queued",
       jobType: "PRODUCT_SEO",
+      aiModel: modelForJob("PRODUCT_SEO"),
+      promptVersion: SEO_PROMPT_VERSION,
       total: productIds.length,
       okCount: 0,
       failedCount: 0,
@@ -111,6 +114,8 @@ export async function createAltTextJob({ shop, seed, images = [], usageReserved 
       shop,
       status: "queued",
       jobType: "ALT_TEXT_IMAGES",
+      aiModel: modelForJob("ALT_TEXT_IMAGES"),
+      promptVersion: SEO_PROMPT_VERSION,
       total: images.length,
       okCount: 0,
       failedCount: 0,
@@ -153,6 +158,8 @@ export async function createBlogMetaJob({ shop, seed, articles = [], usageReserv
       shop,
       status: "queued",
       jobType: "BLOG_SEO_META",
+      aiModel: modelForJob("BLOG_SEO_META"),
+      promptVersion: SEO_PROMPT_VERSION,
       total: articles.length,
       okCount: 0,
       failedCount: 0,
@@ -207,6 +214,9 @@ export async function getJobsForShop(shop, options = {}) {
     phase = null,
     jobType = null,
     q = null,
+    dateRange = null,
+    plan = null,
+    errorType = null,
     sort = "createdAt_desc",
   } = options || {};
 
@@ -227,10 +237,31 @@ export async function getJobsForShop(shop, options = {}) {
     where.jobType = jobTypeNorm;
   }
 
+  const planNorm = String(plan || "").toLowerCase();
+  if (planNorm === "free") where.usageReserved = true;
+  if (planNorm === "pro") where.usageReserved = false;
+
+  const errorNorm = String(errorType || "").toLowerCase();
+  const errorTerms = { network: ["timeout", "econn", "network", "fetch"], billing: ["limit", "plan", "billing", "usage"], validation: ["invalid", "required", "validation"] };
+  if (errorTerms[errorNorm]) {
+    where.OR = errorTerms[errorNorm].map((term) => ({ lastError: { contains: term, mode: "insensitive" } }));
+  } else if (errorNorm === "any") {
+    where.lastError = { not: null };
+  }
+
   const qStr = q ? String(q).trim() : "";
   if (qStr) {
     // Job ID search (safe + fast)
     where.id = { contains: qStr };
+  }
+
+  const range = String(dateRange || "").toLowerCase();
+  if (["today", "7d", "30d"].includes(range)) {
+    const from = new Date();
+    if (range === "today") from.setHours(0, 0, 0, 0);
+    if (range === "7d") from.setDate(from.getDate() - 7);
+    if (range === "30d") from.setDate(from.getDate() - 30);
+    where.createdAt = { gte: from };
   }
 
   const orderBy = (() => {
@@ -256,11 +287,14 @@ export async function getJobsForShop(shop, options = {}) {
     query.skip = 1;
   }
 
-  const jobs = await prisma.seoJob.findMany(query);
+  const [jobs, totalCount] = await Promise.all([
+    prisma.seoJob.findMany(query),
+    prisma.seoJob.count({ where }),
+  ]);
 
   const nextCursor = jobs.length === take ? String(jobs[jobs.length - 1].id) : null;
 
-  return { jobs, nextCursor, take };
+  return { jobs, nextCursor, take, totalCount };
 }
 
 

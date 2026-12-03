@@ -9,9 +9,12 @@ import {
   useRouteError,
   isRouteErrorResponse,
 } from "react-router";
+import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import { getJobsForShop, retryFailedForJob, cancelJobForShop } from "../jobs.server";
+import { createTranslator } from "../i18n.js";
 import prisma from "../db.server.js";
+import { EmptyState, ErrorState } from "../components/route-feedback.jsx";
 import {
   Page,
   Layout,
@@ -22,6 +25,7 @@ import {
   Button,
   BlockStack,
   InlineStack,
+  InlineGrid,
   Banner,
   IndexFilters,
   IndexFiltersMode,
@@ -47,17 +51,23 @@ export async function loader({ request }) {
   const status = url.searchParams.get("status") || "";
   const phase = url.searchParams.get("phase") || "";
   const jobType = url.searchParams.get("jobType") || "";
+  const dateRange = url.searchParams.get("dateRange") || "";
+  const plan = url.searchParams.get("plan") || "";
+  const errorType = url.searchParams.get("errorType") || "";
   const sort = url.searchParams.get("sort") || "createdAt_desc";
   const limit = Number(url.searchParams.get("limit") || 50) || 50;
   const cursor = url.searchParams.get("cursor") || null;
 
-  const { jobs, nextCursor, take } = await getJobsForShop(shop, {
+  const { jobs, nextCursor, take, totalCount } = await getJobsForShop(shop, {
     limit,
     cursor,
     status: status || null,
     phase: phase || null,
     jobType: jobType || null,
     q: q || null,
+    dateRange: dateRange || null,
+    plan: plan || null,
+    errorType: errorType || null,
     sort,
   });
 
@@ -66,13 +76,17 @@ export async function loader({ request }) {
     status,
     phase,
     jobType,
+    dateRange,
+    plan,
+    errorType,
+    totalCount,
     sort,
     limit: take,
     cursor: cursor ? String(cursor) : "",
     nextCursor: nextCursor || "",
   };
 
-  return { jobs, meta, shop, host, embedded };
+  return { jobs, meta, shop, host, embedded, locale: url.searchParams.get("locale") || "en" };
 }
 
 export async function action({ request }) {
@@ -114,6 +128,29 @@ function formatDate(ts) {
   } catch {
     return "";
   }
+}
+
+function formatDuration(startedAt, finishedAt) {
+  const start = startedAt ? new Date(startedAt).getTime() : 0;
+  const end = finishedAt ? new Date(finishedAt).getTime() : Date.now();
+  if (!start || !end || end < start) return "-";
+
+  const seconds = Math.max(0, Math.round((end - start) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  if (minutes < 60) return `${minutes}m ${remainder}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
+}
+
+function getOutcomeCounts(job) {
+  const phase = normalizePhase(job?.phase);
+  const publishing = phase === "publishing" || phase === "published";
+  return {
+    ok: Number(publishing ? job?.publishOkCount : job?.okCount) || 0,
+    failed: Number(publishing ? job?.publishFailedCount : job?.failedCount) || 0,
+  };
 }
 
 function normalizePhase(phase) {
@@ -241,6 +278,9 @@ function buildSearch(locationSearch, patch = {}) {
     "status" in patch ||
     "phase" in patch ||
     "jobType" in patch ||
+    "dateRange" in patch ||
+    "plan" in patch ||
+    "errorType" in patch ||
     "sort" in patch ||
     "limit" in patch
   ) {
@@ -256,6 +296,8 @@ export default function GenerationHistory() {
   const outlet = useOutlet();
   const isChildRoute = Boolean(outlet);
   const data = useLoaderData();
+  const t = createTranslator(data?.locale);
+  const isTurkish = String(data?.locale || "en").toLowerCase().startsWith("tr");
 
   const navigate = useNavigate();
   const location = useLocation();
@@ -313,6 +355,12 @@ export default function GenerationHistory() {
       publishFailedCount: j.publishFailedCount,
     }));
   }, [effectiveJobs]); 
+
+  const statusCounts = useMemo(() => rows.reduce((counts, row) => {
+    const key = normalizeStatus(row.status) || "unknown";
+    counts[key] = (counts[key] || 0) + 1;
+    return counts;
+  }, { queued: 0, running: 0, success: 0, failed: 0, cancelled: 0 }), [rows]);
 
   const hasActive = useMemo(() => {
     return rows.some((r) => {
@@ -377,7 +425,6 @@ export default function GenerationHistory() {
       );
     }, 400);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isChildRoute, queryValue]);
 
   const appliedFilters = useMemo(() => {
@@ -405,8 +452,32 @@ export default function GenerationHistory() {
       });
     }
 
+    if (effectiveMeta?.dateRange) {
+      const labels = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
+      out.push({
+        key: "dateRange",
+        label: `Date: ${labels[effectiveMeta.dateRange] || effectiveMeta.dateRange}`,
+        onRemove: () => navigate(`${location.pathname}${buildSearch(location.search, { dateRange: "" })}`),
+      });
+    }
+
+    if (effectiveMeta?.plan) {
+      out.push({
+        key: "plan",
+        label: `Plan: ${effectiveMeta.plan}`,
+        onRemove: () => navigate(`${location.pathname}${buildSearch(location.search, { plan: "" })}`),
+      });
+    }
+    if (effectiveMeta?.errorType) {
+      out.push({
+        key: "errorType",
+        label: `Error: ${effectiveMeta.errorType}`,
+        onRemove: () => navigate(`${location.pathname}${buildSearch(location.search, { errorType: "" })}`),
+      });
+    }
+
     return out;
-  }, [effectiveMeta?.status, effectiveMeta?.phase, effectiveMeta?.jobType, navigate, location.pathname, location.search]);
+  }, [effectiveMeta?.status, effectiveMeta?.phase, effectiveMeta?.jobType, effectiveMeta?.dateRange, effectiveMeta?.plan, effectiveMeta?.errorType, navigate, location.pathname, location.search]);
 
   const filters = useMemo(() => {
     return [
@@ -478,8 +549,71 @@ export default function GenerationHistory() {
           />
         ),
       },
+      {
+        key: "dateRange",
+        label: "Date",
+        filter: (
+          <ChoiceList
+            title="Date"
+            titleHidden
+            choices={[
+              { label: "All time", value: "" },
+              { label: "Today", value: "today" },
+              { label: "Last 7 days", value: "7d" },
+              { label: "Last 30 days", value: "30d" },
+            ]}
+            selected={[String(effectiveMeta?.dateRange || "")]}
+            onChange={(selected) => {
+              const v = Array.isArray(selected) ? selected[0] : "";
+              navigate(`${location.pathname}${buildSearch(location.search, { dateRange: v })}`);
+            }}
+          />
+        ),
+      },
+      {
+        key: "plan",
+        label: "Plan",
+        filter: (
+          <ChoiceList
+            title="Plan"
+            titleHidden
+            choices={[
+              { label: "All plans", value: "" },
+              { label: "Free", value: "free" },
+              { label: "Pro", value: "pro" },
+            ]}
+            selected={[String(effectiveMeta?.plan || "") ]}
+            onChange={(selected) => {
+              const v = Array.isArray(selected) ? selected[0] : "";
+              navigate(`${location.pathname}${buildSearch(location.search, { plan: v })}`);
+            }}
+          />
+        ),
+      },
+      {
+        key: "errorType",
+        label: "Error type",
+        filter: (
+          <ChoiceList
+            title="Error type"
+            titleHidden
+            choices={[
+              { label: "All errors", value: "" },
+              { label: "Any error", value: "any" },
+              { label: "Network", value: "network" },
+              { label: "Billing / limit", value: "billing" },
+              { label: "Validation", value: "validation" },
+            ]}
+            selected={[String(effectiveMeta?.errorType || "") ]}
+            onChange={(selected) => {
+              const v = Array.isArray(selected) ? selected[0] : "";
+              navigate(`${location.pathname}${buildSearch(location.search, { errorType: v })}`);
+            }}
+          />
+        ),
+      },
     ];
-  }, [effectiveMeta?.status, effectiveMeta?.phase, effectiveMeta?.jobType, navigate, location.pathname, location.search]);
+  }, [effectiveMeta?.status, effectiveMeta?.phase, effectiveMeta?.jobType, effectiveMeta?.dateRange, effectiveMeta?.plan, effectiveMeta?.errorType, navigate, location.pathname, location.search]);
 
   const sortOptions = useMemo(() => {
     return [
@@ -498,7 +632,7 @@ export default function GenerationHistory() {
   const onClearAll = useCallback(() => {
     const sp = new URLSearchParams(location.search || "");
     // keep embedded params only
-    ["q", "status", "phase", "jobType", "sort", "cursor"].forEach((k) => sp.delete(k));
+    ["q", "status", "phase", "jobType", "dateRange", "plan", "errorType", "sort", "cursor"].forEach((k) => sp.delete(k));
     navigate(`${location.pathname}?${sp.toString()}`);
   }, [navigate, location.pathname, location.search]);
 
@@ -520,6 +654,7 @@ export default function GenerationHistory() {
 
     const canCancel = ["running", "queued"].includes(normalizeStatus(job.status));
     const cancelLoading = actionFetcher.state !== "idle" && lastActionKey === `cancel:${job.id}`;
+    const outcome = getOutcomeCounts(job);
 
     // ✅ KRİTİK: shop/host/embedded query her zaman ekli
     const to = `/app/generation-history/${encodeURIComponent(job.id)}${embeddedQs}`;
@@ -531,9 +666,14 @@ export default function GenerationHistory() {
         position={index}
       >
         <IndexTable.Cell>
-          <Text as="span" variant="bodyMd" fontWeight="semibold">
-            {formatDate(job.createdAt)}
-          </Text>
+          <BlockStack gap="100">
+            <Text as="span" variant="bodyMd" fontWeight="semibold">
+              {formatDate(job.createdAt)}
+            </Text>
+            <Text as="span" variant="bodySm" tone="subdued">
+              Duration: {formatDuration(job.startedAt || job.createdAt, job.finishedAt)}
+            </Text>
+          </BlockStack>
         </IndexTable.Cell>
 
         <IndexTable.Cell>
@@ -554,6 +694,10 @@ export default function GenerationHistory() {
               {p.label}
             </Text>
             <ProgressBar progress={v} />
+            <InlineStack gap="200">
+              <Badge tone="success">{outcome.ok} succeeded</Badge>
+              {outcome.failed > 0 ? <Badge tone="critical">{outcome.failed} failed</Badge> : null}
+            </InlineStack>
           </BlockStack>
         </IndexTable.Cell>
 
@@ -565,7 +709,7 @@ export default function GenerationHistory() {
           >
             <InlineStack gap="200">
               <Link to={to} style={{ textDecoration: "none" }} onClick={(e) => e.stopPropagation()}>
-                <Button size="slim">View</Button>
+                <Button size="slim">{isTurkish ? "Görüntüle" : "View"}</Button>
               </Link>
 
               {canRetry ? (
@@ -582,7 +726,7 @@ export default function GenerationHistory() {
                     );
                   }}
                 >
-                  Retry failed
+                  {isTurkish ? `${failedForRetry} başarısız işi yeniden dene` : `Retry ${failedForRetry} failed`}
                 </Button>
               ) : null}
 
@@ -597,7 +741,7 @@ export default function GenerationHistory() {
                     actionFetcher.submit({ _action: "cancel_job", jobId: job.id }, { method: "post" });
                   }}
                 >
-                  Cancel
+                    {isTurkish ? "İptal et" : "Cancel"}
                 </Button>
               ) : null}
             </InlineStack>
@@ -609,11 +753,14 @@ export default function GenerationHistory() {
 
   const nextCursor = String(effectiveMeta?.nextCursor || "");
   const hasNext = Boolean(nextCursor);
+  const activeCount = statusCounts.queued + statusCounts.running;
 
+  // The detail route is nested under this route. Keep the list loader and
+  // polling hooks active, but render the child outlet when a job is opened.
   if (isChildRoute) return outlet;
 
   return (
-    <Page title="Generation History" fullWidth>
+    <Page title={t("generationHistory")} fullWidth>
       <Layout>
         <Layout.Section>
           <Card>
@@ -636,7 +783,7 @@ export default function GenerationHistory() {
                     onClick={() => poller.load(`${location.pathname}${location.search || ""}`)}
                     loading={poller.state !== "idle"}
                   >
-                    Refresh
+                    {isTurkish ? "Yenile" : "Refresh"}
                   </Button>
 
                   <Button
@@ -651,7 +798,7 @@ export default function GenerationHistory() {
                       actionFetcher.submit({ _action: "clear_history" }, { method: "post" });
                     }}
                   >
-                    Clear history
+                    {isTurkish ? "Geçmişi temizle" : "Clear history"}
                   </Button>
 
                   {!isLatestPage ? (
@@ -661,17 +808,29 @@ export default function GenerationHistory() {
                         navigate(`${location.pathname}${buildSearch(location.search, { cursor: "" })}`)
                       }
                     >
-                      Back to latest
+                      {isTurkish ? "En yeniye dön" : "Back to latest"}
                     </Button>
                   ) : null}
                 </InlineStack>
               </InlineStack>
+              <Text as="p" variant="bodySm" tone="subdued">
+                {Number(effectiveMeta?.totalCount ?? rows.length)} {isTurkish ? "sonuç mevcut filtrelerle eşleşiyor." : `result${Number(effectiveMeta?.totalCount ?? rows.length) === 1 ? "" : "s"} match the current filters.`}
+              </Text>
+
+              <InlineGrid columns={{ xs: 2, sm: 5 }} gap="200">
+                {["running", "queued", "success", "failed", "cancelled"].map((key) => {
+                  const labels = isTurkish ? { running: "Çalışıyor", queued: "Kuyrukta", success: "Tamamlandı", failed: "Başarısız", cancelled: "İptal" } : { running: "Running", queued: "Queued", success: "Completed", failed: "Failed", cancelled: "Cancelled" };
+                  const tones = { running: "info", queued: "attention", success: "success", failed: "critical", cancelled: "subdued" };
+                  return <Button key={key} variant="tertiary" onClick={() => navigate(`${location.pathname}${buildSearch(location.search, { status: key })}`)}><InlineStack gap="100" blockAlign="center"><Badge tone={tones[key]}>{statusCounts[key] || 0}</Badge><Text as="span" variant="bodySm">{labels[key]}</Text></InlineStack></Button>;
+                })}
+              </InlineGrid>
+              {activeCount > 0 ? <Banner tone="info"><Text as="p" variant="bodySm" aria-live="polite">{isTurkish ? `${activeCount} iş hâlâ çalışıyor. Liste otomatik olarak güncelleniyor.` : `${activeCount} job${activeCount === 1 ? " is" : "s are"} still running. The list refreshes automatically.`}</Text></Banner> : null}
 
               <IndexFilters
                 mode={mode}
                 setMode={setMode}
                 queryValue={queryValue}
-                queryPlaceholder="Search job id..."
+                queryPlaceholder={isTurkish ? "İş kimliğinde ara..." : "Search job id..."}
                 onQueryChange={onQueryChange}
                 onQueryClear={onQueryClear}
                 filters={filters}
@@ -684,34 +843,37 @@ export default function GenerationHistory() {
                   navigate(`${location.pathname}${buildSearch(location.search, { sort: v })}`);
                 }}
                 tabs={[
-                  { id: "all", content: "All", isLocked: true },
+                  { id: "all", content: isTurkish ? "Tümü" : "All", isLocked: true },
                 ]}
                 selected={0}
                 onSelect={() => {}}
                 canCreateNewView={false}
               />
 
+              <div style={{ maxWidth: "100%", overflowX: "auto" }}>
               <IndexTable
                 resourceName={{ singular: "job", plural: "jobs" }}
                 itemCount={rows.length}
                 headings={[
-                  { title: "Created" },
-                  { title: "Type" },
-                  { title: "Phase" },
-                  { title: "Status" },
-                  { title: "Progress" },
+                  { title: isTurkish ? "Oluşturulma" : "Created" },
+                  { title: isTurkish ? "İş türü" : "Type" },
+                  { title: isTurkish ? "Aşama" : "Phase" },
+                  { title: isTurkish ? "Durum" : "Status" },
+                  { title: isTurkish ? "İlerleme" : "Progress" },
                   { title: "" },
                 ]}
                 selectable={false}
               >
                 {rowMarkup}
-              </IndexTable> 
+              </IndexTable>
+              </div>
 
-              {rows.length === 0 ? (
-                <Text as="p" variant="bodyMd" tone="subdued">
-                  No jobs found.
-                </Text>
-              ) : null}
+              {rows.length === 0 ? <EmptyState
+                title={isTurkish ? "Üretim bulunamadı" : "No generations found"}
+                description={isTurkish ? "Mevcut filtrelerle eşleşen üretim kaydı yok." : "There are no generation records for the current filters."}
+                primaryAction={{ content: isTurkish ? "Üretim oluştur" : "Create a generation", url: "/app/seo-tools" }}
+                secondaryAction={(effectiveMeta?.q || effectiveMeta?.status || effectiveMeta?.phase || effectiveMeta?.jobType || effectiveMeta?.dateRange || effectiveMeta?.plan || effectiveMeta?.errorType) ? { content: isTurkish ? "Filtreleri temizle" : "Clear filters", onClick: onClearAll } : undefined}
+              /> : null}
 
               {hasNext ? (
                 <InlineStack align="center">
@@ -721,7 +883,7 @@ export default function GenerationHistory() {
                       navigate(`${location.pathname}${buildSearch(location.search, { cursor: nextCursor })}`)
                     }
                   >
-                    Load older
+                    {isTurkish ? "Daha eski işleri yükle" : "Load older"}
                   </Button>
                 </InlineStack>
               ) : null}
@@ -739,6 +901,15 @@ export function ErrorBoundary() {
   // eslint-disable-next-line no-console
   console.error("Generation History ErrorBoundary:", err);
 
+  if (
+    isRouteErrorResponse(err) &&
+    err.status === 200 &&
+    typeof err.data === "string" &&
+    err.data.includes("cdn.shopify.com/shopifycloud/app-bridge.js")
+  ) {
+    return boundary.error(err);
+  }
+
   let bannerTitle = "Something went wrong";
   let message = "Unknown error";
 
@@ -751,15 +922,5 @@ export function ErrorBoundary() {
     message = String(err);
   }
 
-  if (isChildRoute) return outlet;
-
-  return (
-    <Page title="Generation History" fullWidth>
-      <Banner tone="critical" title={bannerTitle}>
-        <Text as="p" variant="bodyMd">
-          {message}
-        </Text>
-      </Banner>
-    </Page>
-  );
+  return <Page title="Generation History" fullWidth><ErrorState title={bannerTitle} message={message} retryAction={{ content: "Try again", onClick: () => window.location.reload() }} helpAction={{ content: "Open support", url: "/app/support" }} /></Page>;
 }

@@ -3,12 +3,15 @@ import {
   useFetcher,
   useLoaderData,
   useLocation,
-  useNavigate,
+  useRevalidator,
   useSearchParams,
   useRouteError,
   isRouteErrorResponse,
 } from "react-router";
+import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
+import prisma from "../db.server.js";
+import { ErrorState } from "../components/route-feedback.jsx";
 import {
   Page,
   Layout,
@@ -34,6 +37,11 @@ import {
   Popover,
   Pagination,
   Select,
+  Tabs,
+  EmptyState,
+  ResourceList,
+  ResourceItem,
+  ProgressBar,
 } from "@shopify/polaris";
 import { SearchIcon, FilterIcon, SortIcon, PlusIcon } from "@shopify/polaris-icons";
 
@@ -41,6 +49,9 @@ import { createAltTextJob, createGenerateJob, createBlogMetaJob } from "../jobs.
 import { enqueueSeoJob } from "../queue.server";
 import { BILLING_PLANS } from "../billing.plans.js";
 import { getBillingContext, reserveIfFreePlan } from "../billing.gating.server.js";
+import { auditCatalog } from "../seo-audit.js";
+import { createTranslator } from "../i18n.js";
+import { SeoToolsWorkspace } from "../components/seo-tools-workspace.jsx";
 const SETTINGS_NAMESPACE = "ai_seo_assistant";
 const SETTINGS_KEY = "settings";
 
@@ -80,6 +91,18 @@ function safeParse(json, fallback) {
   }
 }
 
+function getAltQuality(altText, duplicateCount = 1) {
+  const value = String(altText || "").replace(/\s+/g, " ").trim();
+  if (!value) return { key: "missing", label: "Missing", tone: "warning", reason: "No ALT text" };
+  if (duplicateCount > 1) return { key: "review", label: "Review", tone: "warning", reason: "Duplicate ALT text" };
+  if (value.length < 5) return { key: "review", label: "Review", tone: "warning", reason: "Too short" };
+  if (value.length > 125) return { key: "review", label: "Review", tone: "warning", reason: "Too long" };
+  if (/^(img|image|dsc|screenshot)[-_ ]?\d*/i.test(value) || /\.(jpe?g|png|gif|webp)$/i.test(value)) {
+    return { key: "review", label: "Review", tone: "warning", reason: "Looks like a filename" };
+  }
+  return { key: "good", label: "Good", tone: "success", reason: "Descriptive ALT text" };
+}
+
 function sanitizeLanguage(input) {
   const raw = String(input || "").trim().toLowerCase();
   const m = raw.match(/^[a-z]{2}/);
@@ -114,6 +137,14 @@ async function listProducts(admin, q, opts = {}) {
             status
             featuredImage { url altText }
             seo { title description }
+            media(first: 50) {
+              nodes {
+                ... on MediaImage {
+                  id
+                  image { url altText }
+                }
+              }
+            }
             tags
             productType
           }
@@ -146,6 +177,20 @@ async function listProducts(admin, q, opts = {}) {
     // Shopify Admin API returns productsCount as a Count object.
     totalCount: Number(json?.data?.productsCount?.count ?? 0),
   };
+}
+
+async function listAllProductsForAudit(admin, q, maxProducts = 500) {
+  const items = [];
+  let after = null;
+  let hasNextPage = true;
+  while (hasNextPage && items.length < maxProducts) {
+    const page = await listProducts(admin, q, { limit: Math.min(100, maxProducts - items.length), after });
+    items.push(...page.items);
+    hasNextPage = Boolean(page.pageInfo?.hasNextPage);
+    after = page.pageInfo?.endCursor || null;
+    if (!after) break;
+  }
+  return { items, truncated: hasNextPage };
 }
 
 
@@ -240,6 +285,8 @@ async function listBlogArticles(admin) {
                   title
                   handle
                   publishedAt
+                  author { name }
+                  body
                   titleTag: metafield(namespace: "global", key: "title_tag") { value }
                   descriptionTag: metafield(namespace: "global", key: "description_tag") { value }
                 }
@@ -275,6 +322,8 @@ async function listBlogArticles(admin) {
         blogTitle: b.title,
         isPublished: Boolean(a.publishedAt),
         publishedAt: a.publishedAt,
+        author: a.author?.name || "",
+        wordCount: String(a.body || "").replace(/<[^>]+>/g, " ").trim().split(/\s+/).filter(Boolean).length,
         seoTitle: titleTag,
         seoDescription: descTag,
       });
@@ -330,11 +379,13 @@ export const loader = async ({ request }) => {
 
 
   const queryValue = url.searchParams.get("q") || "";
+  const productId = url.searchParams.get("productId") || "";
   const statusTab = url.searchParams.get("status") || "all";
   const tag = url.searchParams.get("tag") || "";
   const category = url.searchParams.get("category") || "";
   const collection = url.searchParams.get("collection") || "";
   const meta = url.searchParams.get("meta") || "";
+  const scoreFilter = url.searchParams.get("score") || "";
 
   // Pagination (Products)
   const limit = Math.max(1, Math.min(250, Number(url.searchParams.get("limit") || 25)));
@@ -342,12 +393,34 @@ export const loader = async ({ request }) => {
   const before = url.searchParams.get("before") || "";
 
   const settings = await getSettingsFromMetafield(admin);
+  const latestCompletedJob = await prisma.seoJob.findFirst({
+    where: { shop: session.shop, status: "success", phase: "published" },
+    orderBy: [{ finishedAt: "desc" }, { createdAt: "desc" }],
+    select: {
+      id: true,
+      jobType: true,
+      finishedAt: true,
+      total: true,
+      okCount: true,
+      failedCount: true,
+      items: {
+        select: {
+          previousSeoTitle: true,
+          previousSeoDescription: true,
+          previousAltText: true,
+        },
+      },
+    },
+  });
 
     // Language should primarily follow Settings page.
   // We keep `lang` in URL only for persistence/back-forward, but settings win.
   const lang = sanitizeLanguage(settings?.language || url.searchParams.get("lang") || "tr");
 
-  const shopifyQuery = buildShopifyProductQuery({
+  const productNumericId = productId.match(/(\d+)$/)?.[1] || "";
+  const shopifyQuery = productNumericId
+    ? `id:${productNumericId}`
+    : buildShopifyProductQuery({
     queryValue,
     statusTab,
     tag,
@@ -356,11 +429,35 @@ export const loader = async ({ request }) => {
     meta,
   });
 
-  const productsResult = tab === "products" ? await listProducts(admin, shopifyQuery, { limit, after: after || null, before: before || null }) : { items: [], pageInfo: null, totalCount: 0 };
+  let productsResult = { items: [], pageInfo: null, totalCount: 0 };
+  let audit = auditCatalog([]);
+  let auditTruncated = false;
+  let tabError = "";
+  try {
+    if (tab === "products" && scoreFilter) {
+      const auditCatalogResult = await listAllProductsForAudit(admin, shopifyQuery, Math.min(1000, Math.max(100, Number(process.env.SEO_AUDIT_MAX_PRODUCTS || 500))));
+      audit = auditCatalog(auditCatalogResult.items);
+      auditTruncated = auditCatalogResult.truncated;
+      const matchingIds = new Set(audit.rows.filter((row) => row.grade === scoreFilter).map((row) => String(row.id)));
+      const matchingProducts = auditCatalogResult.items.filter((product) => matchingIds.has(String(product.id)));
+      const scorePage = Math.max(1, Number(url.searchParams.get("page") || 1));
+      const start = (scorePage - 1) * limit;
+      const pageItems = matchingProducts.slice(start, start + limit);
+      productsResult = { items: pageItems, totalCount: matchingProducts.length, pageInfo: { hasNextPage: start + limit < matchingProducts.length, hasPreviousPage: scorePage > 1, startCursor: null, endCursor: null } };
+    } else if (tab === "products") {
+      productsResult = await listProducts(admin, shopifyQuery, { limit, after: after || null, before: before || null });
+      audit = auditCatalog(productsResult.items);
+    }
+  } catch (error) {
+    tabError = error?.message || "Products could not be loaded.";
+  }
   const products = productsResult.items;
   const productsPageInfo = productsResult.pageInfo;
   const collections = tab === "products" ? await listCollections(admin) : [];
-  const imageProducts = tab === "images" ? await listProductImages(admin, shopifyQuery) : [];
+  let imageProducts = [];
+  if (tab === "images") {
+    try { imageProducts = await listProductImages(admin, shopifyQuery); } catch (error) { tabError = error?.message || "Images could not be loaded."; }
+  }
   let blogArticles = [];
   let blogError = "";
   if (tab === "articles") {
@@ -383,17 +480,27 @@ export const loader = async ({ request }) => {
     productsPageInfo,
     productsPageSize: limit,
     productsTotalCount: productsResult.totalCount,
+    seoAuditRows: audit.rows,
+    seoAuditTruncated: auditTruncated,
+    latestCompletedJob: latestCompletedJob
+      ? {
+          ...latestCompletedJob,
+          hasRollbackSnapshot: latestCompletedJob.items.some((item) => item.previousSeoTitle !== null || item.previousSeoDescription !== null || item.previousAltText !== null),
+          items: undefined,
+        }
+      : null,
     collections,
     imageProducts,
     blogArticles,
     blogError,
+    tabError,
     billing: {
       isPro: billing.isPro,
       planKey: billing.planKey,
       mode: billing.mode,
       free: billing.free,
     },
-    filters: { queryValue, statusTab, tag, category, collection, meta },
+    filters: { queryValue, productId, statusTab, tag, category, collection, meta, scoreFilter },
   });
 };
 
@@ -461,6 +568,51 @@ export const action = async ({ request }) => {
     const updatedAlt = updated?.image?.altText ?? altText;
 
     return jsonResponse({ ok: true, mediaId, altText: String(updatedAlt || "") });
+  }
+
+  if (intent === "update_product_seo") {
+    const productId = String(form.get("productId") || "").trim();
+    const title = String(form.get("title") || "").trim();
+    const description = String(form.get("description") || "").trim();
+
+    if (!productId) {
+      return jsonResponse({ ok: false, error: "Missing productId" }, 400);
+    }
+
+    const mutation = `#graphql
+      mutation UpdateProductSeo($input: ProductInput!) {
+        productUpdate(input: $input) {
+          product { id seo { title description } }
+          userErrors { field message }
+        }
+      }
+    `;
+    const resp = await admin.graphql(mutation, {
+      variables: {
+        input: { id: productId, seo: { title, description } },
+      },
+    });
+    const json = await resp.json();
+    const payload = json?.data?.productUpdate;
+    const errors = [
+      ...(payload?.userErrors || []),
+      ...(json?.errors || []),
+    ]
+      .map((error) => error?.message || (typeof error === "string" ? error : null))
+      .filter(Boolean);
+
+    if (errors.length || !payload?.product) {
+      return jsonResponse({ ok: false, error: errors.join(" | ") || "The product SEO could not be updated." }, 400);
+    }
+
+    return jsonResponse({
+      ok: true,
+      productId,
+      seo: {
+        title: String(payload.product.seo?.title || ""),
+        description: String(payload.product.seo?.description || ""),
+      },
+    });
   }
 
   if (intent === "start_generate") {
@@ -698,11 +850,17 @@ function truncateText(text, maxLen = 80) {
 /** ----------------------- Component ----------------------- **/
 export default function SeoTools() {
   const data = useLoaderData();
+  const t = createTranslator(data?.lang || "tr");
+  const isTurkish = String(data?.lang || "tr").toLowerCase().startsWith("tr");
+  const latestCompletedJob = data.latestCompletedJob || null;
   const blogError = data?.blogError || null;
   const startGenFetcher = useFetcher();
-  const navigate = useNavigate();
+  const saveSeoFetcher = useFetcher();
+  const jobProgressFetcher = useFetcher();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [startedJobId, setStartedJobId] = useState("");
+  const [startedJob, setStartedJob] = useState(null);
 
   // Avoid URL-sync loops when hydrating state from loader (loader itself is driven by URL)
   const suppressUrlSyncRef = useRef(false);
@@ -722,24 +880,87 @@ export default function SeoTools() {
     if (startGenFetcher.state !== "idle") return;
     if (!startGenFetcher.data?.ok || !startGenFetcher.data?.jobId) return;
 
-    const next = new URLSearchParams(location.search || "");
-    navigate(`/app/generation-history?${next.toString()}`);
-  }, [startGenFetcher.state, startGenFetcher.data, navigate, location.search]);
+    setStartedJobId(String(startGenFetcher.data.jobId));
+  }, [startGenFetcher.state, startGenFetcher.data]);
 
+  useEffect(() => {
+    if (!startedJobId) return undefined;
+    const refresh = () => jobProgressFetcher.load(`/app/generation-history/${encodeURIComponent(startedJobId)}${location.search || ""}`);
+    refresh();
+    const timer = window.setInterval(refresh, 2500);
+    return () => window.clearInterval(timer);
+  }, [startedJobId, location.search]);
+
+  useEffect(() => {
+    if (jobProgressFetcher.data?.job) setStartedJob(jobProgressFetcher.data.job);
+  }, [jobProgressFetcher.data]);
+
+  const products = data.products || [];
   const selectedTab = data.tab || "products";
   const tabs = useMemo(
     () => [
-      { id: "products", content: "Products" },
-      { id: "images", content: "Images" },
-      { id: "articles", content: "Blog articles" },
+      { id: "products", content: `${t("products")} · ${Number(data.productsTotalCount || products.length)}` },
+      { id: "images", content: `${t("images")} · ${Number((data.imageProducts || []).reduce((total, product) => total + (product.images || []).length, 0))}` },
+      { id: "articles", content: `${t("blogArticles")} · ${Number((data.blogArticles || []).length)}` },
     ],
-    [],
+    [data.blogArticles, data.imageProducts, data.productsTotalCount, products.length, t],
   );
 
-  const products = data.products || [];
+  const [excludedProductIds, setExcludedProductIds] = useState(() => new Set());
+  const seoAuditRows = data.seoAuditRows || [];
+  const seoAuditById = useMemo(
+    () => new Map(seoAuditRows.map((row) => [String(row.id), row])),
+    [seoAuditRows],
+  );
   const collections = data.collections || [];
   const { selectedResources, allResourcesSelected, handleSelectionChange } =
     useIndexResourceState(products, { resourceIDResolver: (p) => p.id });
+  const [rememberedProductIds, setRememberedProductIds] = useState([]);
+  const handleProductSelectionChange = useCallback((selectionType, isSelecting, selection) => {
+    // Keep programmatic quick-select actions compatible with the old helper
+    // signature: handleProductSelectionChange("all", [id, ...]).
+    if (Array.isArray(isSelecting) && selection === undefined) {
+      const ids = isSelecting.map(String);
+      setRememberedProductIds(ids);
+      handleSelectionChange("all", ids.length > 0);
+      return;
+    }
+    setRememberedProductIds((current) => {
+      const next = new Set(current);
+      if (selectionType === "single") {
+        const id = selection == null ? "" : String(selection);
+        if (id) {
+          if (isSelecting) next.add(id);
+          else next.delete(id);
+        }
+      } else if (selectionType === "page" || selectionType === "all") {
+        const ids = products.map((product) => String(product.id));
+        ids.forEach((id) => {
+          if (isSelecting) next.add(id);
+          else next.delete(id);
+        });
+      } else {
+        // Range/multi selections are normalized by Polaris' resource-state
+        // hook; the visible page is the safe source for remembering them.
+        const ids = products.map((product) => String(product.id));
+        ids.forEach((id) => {
+          if (isSelecting) next.add(id);
+          else next.delete(id);
+        });
+      }
+      return Array.from(next);
+    });
+    handleSelectionChange(selectionType, isSelecting, selection);
+  }, [handleSelectionChange, products]);
+  useEffect(() => {
+    if (selectedTab !== "products" || !rememberedProductIds.length) return;
+    const visibleSelected = products.filter((product) => rememberedProductIds.includes(String(product.id))).map((product) => product.id);
+    // `useIndexResourceState` does not expose a setter. Reset the rendered
+    // page and re-apply the remembered IDs through its public callback so
+    // pagination/filter changes cannot select every visible row by accident.
+    handleSelectionChange("all", false);
+    visibleSelected.forEach((id) => handleSelectionChange("single", true, id));
+  }, [handleSelectionChange, rememberedProductIds, products, selectedTab]);
 
   // Images: products that have images (loaded from loader when tab === "images")
   const imageProducts = data.imageProducts || [];
@@ -786,6 +1007,7 @@ export default function SeoTools() {
   const [imagePreviewRow, setImagePreviewRow] = useState(null);
   const [isImagePreviewOpen, setIsImagePreviewOpen] = useState(false);
   const [imageAltDraft, setImageAltDraft] = useState("");
+  const [imageGenModalOpen, setImageGenModalOpen] = useState(false);
   const [imageAltSaveError, setImageAltSaveError] = useState(null);
   const updateAltFetcher = useFetcher();
 
@@ -917,6 +1139,11 @@ const filteredImageRows = useMemo(() => {
     const q = String(imageQueryValue || "").trim().toLowerCase();
     const statuses = Array.isArray(imageStatusSelected) ? imageStatusSelected : [];
     const altTab = String(imageAltTab || "all");
+    const altCounts = new Map();
+    for (const row of imageRows || []) {
+      const value = String(row.altText || "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+      if (value) altCounts.set(value, (altCounts.get(value) || 0) + 1);
+    }
 
     return (imageRows || [])
       .map((r) => {
@@ -927,6 +1154,10 @@ const filteredImageRows = useMemo(() => {
         return {
           ...r,
           altTextEffective: override !== null ? override : String(r.altText || ""),
+          altQuality: getAltQuality(
+            override !== null ? override : String(r.altText || ""),
+            altCounts.get(String(override !== null ? override : r.altText || "").replace(/\s+/g, " ").trim().toLocaleLowerCase()) || 1,
+          ),
         };
       })
       .filter((r) => {
@@ -952,6 +1183,14 @@ const filteredImageRows = useMemo(() => {
   } = useIndexResourceState(filteredImageRows, {
     resourceIDResolver: (r) => r.mediaId,
   });
+  const selectImageQualityIssues = useCallback(() => {
+    handleImageSelectionChange(
+      "all",
+      filteredImageRows
+        .filter((row) => row.altQuality?.key !== "good")
+        .map((row) => row.mediaId),
+    );
+  }, [filteredImageRows, handleImageSelectionChange]);
   // Blog articles: Search/filters toggle (Shopify Admin style)
   const [blogFiltersMode, setBlogFiltersMode] = useState(IndexFiltersMode.Default);
   const [blogSeoStatus, setBlogSeoStatus] = useState(String(searchParams.get("article_meta") || ""));
@@ -1063,6 +1302,8 @@ const filteredBlogArticles = useMemo(() => {
     allResourcesSelected: allBlogSelected,
     handleSelectionChange: handleBlogSelectionChange,
   } = useIndexResourceState(filteredBlogArticles, { resourceIDResolver: (a) => a.id });
+  const [selectedImageIds, setSelectedImageIds] = useState([]);
+  const [selectedArticleIds, setSelectedArticleIds] = useState([]);
 
 
   // NOTE: Images selection is managed by Polaris `useIndexResourceState`.
@@ -1208,6 +1449,32 @@ const filteredBlogArticles = useMemo(() => {
   );
 
   const [meta, setMeta] = useState(initialFilters.meta || "");
+  const [scoreBand, setScoreBand] = useState(initialFilters.scoreFilter || "");
+  const [tableDensity, setTableDensity] = useState("comfortable");
+  const [tableSettingsOpen, setTableSettingsOpen] = useState(false);
+  const [visibleProductColumns, setVisibleProductColumns] = useState({ status: true, seoStatus: true, score: true, title: true, description: true });
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const saved = JSON.parse(window.localStorage.getItem("ai-seo-table-preferences") || "{}");
+      if (["comfortable", "compact"].includes(saved.density)) setTableDensity(saved.density);
+      if (saved.productColumns) setVisibleProductColumns((current) => ({ ...current, ...saved.productColumns }));
+    } catch { /* ignore malformed local preferences */ }
+  }, []);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem("ai-seo-table-preferences", JSON.stringify({ density: tableDensity, productColumns: visibleProductColumns }));
+  }, [tableDensity, visibleProductColumns]);
+  const [productSort, setProductSort] = useState(() => searchParams.get("sort") || "updated");
+  const onProductSortChange = useCallback((value) => {
+    setProductSort(value);
+    const next = new URLSearchParams(searchParams);
+    next.set("sort", value);
+    next.delete("page");
+    next.delete("after");
+    next.delete("before");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
   const selectedSeoStatuses = useMemo(
     () =>
       String(meta || "")
@@ -1222,27 +1489,74 @@ const filteredBlogArticles = useMemo(() => {
   // Products are already filtered server-side via Shopify query (q/status/tag/category/collection).
   // Here we only apply the SEO status filter (client-side).
   const selected = selectedSeoStatuses;
-  if (!selected.length) return products || [];
-  return (products || []).filter((p) => {
+  const visibleProducts = (products || []).filter((product) => !excludedProductIds.has(String(product.id)));
+  const matchingProducts = !selected.length ? visibleProducts : visibleProducts.filter((p) => {
     const seoTitle = String(p?.seo?.title || "").trim();
     const seoDesc = String(p?.seo?.description || "").trim();
     const productDesc = String(p?.description || "").trim();
     const st = seoTitle && seoDesc ? "filled" : (seoTitle || seoDesc ? "partial" : "empty");
     return selected.includes(st);
   });
-}, [products, selectedSeoStatuses]);
+  return [...matchingProducts].sort((a, b) => {
+    if (productSort === "title") return String(a.title || "").localeCompare(String(b.title || ""));
+    if (productSort === "score") return Number(seoAuditById.get(String(b.id))?.score || 0) - Number(seoAuditById.get(String(a.id))?.score || 0);
+    if (productSort === "missing") {
+      const missing = (p) => Number(!String(p?.seo?.title || "").trim()) + Number(!String(p?.seo?.description || "").trim());
+      return missing(b) - missing(a);
+    }
+    return 0;
+  });
+}, [excludedProductIds, productSort, products, searchParams, selectedSeoStatuses, seoAuditById]);
 
 
 
 
   const [genTitle, setGenTitle] = useState(true);
   const [genDescription, setGenDescription] = useState(true);
+  const [generationPreset, setGenerationPreset] = useState("complete");
 
   const [blogGenTitle, setBlogGenTitle] = useState(true);
   const [blogGenDescription, setBlogGenDescription] = useState(true);
   const [productsGenModalOpen, setProductsGenModalOpen] = useState(false);
+  const [generationExcludedIds, setGenerationExcludedIds] = useState(() => new Set());
   const [blogGenModalOpen, setBlogGenModalOpen] = useState(false);
+  const [productPreview, setProductPreview] = useState(null);
+  const [productSeoDraft, setProductSeoDraft] = useState({ title: "", description: "" });
+  const revalidator = useRevalidator();
 
+  useEffect(() => {
+    if (!productPreview) return;
+    setProductSeoDraft({
+      title: String(productPreview.seoTitle || ""),
+      description: String(productPreview.seoDesc || ""),
+    });
+  }, [productPreview]);
+
+  useEffect(() => {
+    if (saveSeoFetcher.state !== "idle" || !saveSeoFetcher.data) return;
+    if (saveSeoFetcher.data.ok) {
+      setProductPreview((current) => current ? {
+        ...current,
+        seoTitle: saveSeoFetcher.data.seo.title,
+        seoDesc: saveSeoFetcher.data.seo.description,
+      } : current);
+      revalidator.revalidate();
+    }
+  }, [revalidator, saveSeoFetcher.data, saveSeoFetcher.state]);
+
+  const applyGenerationPreset = useCallback((value) => {
+    setGenerationPreset(value);
+    if (value === "title") {
+      setGenTitle(true);
+      setGenDescription(false);
+    } else if (value === "description") {
+      setGenTitle(false);
+      setGenDescription(true);
+    } else {
+      setGenTitle(true);
+      setGenDescription(true);
+    }
+  }, []);
 
   useEffect(() => {
     suppressUrlSyncRef.current = true;
@@ -1252,11 +1566,11 @@ const filteredBlogArticles = useMemo(() => {
     setCategory(initialFilters.category || "");
     setCollection(initialFilters.collection || "");
     setMeta(initialFilters.meta || "");
+    setScoreBand(initialFilters.scoreFilter || "");
     // Release suppression on next tick so user actions still sync to URL
     setTimeout(() => {
       suppressUrlSyncRef.current = false;
     }, 0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     data.filters?.queryValue,
     data.filters?.statusTab,
@@ -1264,6 +1578,7 @@ const filteredBlogArticles = useMemo(() => {
     data.filters?.category,
     data.filters?.collection,
     data.filters?.meta,
+    data.filters?.scoreFilter,
   ]);
 
   const setTabById = useCallback(
@@ -1286,6 +1601,7 @@ const filteredBlogArticles = useMemo(() => {
     nextParams.set("category", category || "");
     nextParams.set("collection", collection || "");
     nextParams.set("meta", meta || "");
+    nextParams.set("score", scoreBand || "");
     // Reset product cursor pagination when filters change
     nextParams.delete("after");
     nextParams.delete("before");
@@ -1303,6 +1619,7 @@ const filteredBlogArticles = useMemo(() => {
     category,
     collection,
     meta,
+    scoreBand,
     lang,
   ]);
 
@@ -1310,29 +1627,39 @@ const filteredBlogArticles = useMemo(() => {
   // Cursor pagination (Products)
   const goProductsNextPage = useCallback(() => {
     const pageInfo = data?.productsPageInfo;
-    if (!pageInfo?.endCursor) return;
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set("tab", "products");
     nextParams.set("limit", String(data?.productsPageSize || 25));
-    nextParams.set("after", pageInfo.endCursor);
-    nextParams.delete("before");
     const curPage = Math.max(1, Number(searchParams.get("page") || 1));
     nextParams.set("page", String(curPage + 1));
+    if (scoreBand) {
+      nextParams.delete("after");
+      nextParams.delete("before");
+    } else {
+      if (!pageInfo?.endCursor) return;
+      nextParams.set("after", pageInfo.endCursor);
+      nextParams.delete("before");
+    }
     setSearchParams(nextParams);
-  }, [data?.productsPageInfo, data?.productsPageSize, searchParams, setSearchParams]);
+  }, [data?.productsPageInfo, data?.productsPageSize, scoreBand, searchParams, setSearchParams]);
 
   const goProductsPrevPage = useCallback(() => {
     const pageInfo = data?.productsPageInfo;
-    if (!pageInfo?.startCursor) return;
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set("tab", "products");
     nextParams.set("limit", String(data?.productsPageSize || 25));
-    nextParams.set("before", pageInfo.startCursor);
-    nextParams.delete("after");
     const curPage = Math.max(1, Number(searchParams.get("page") || 1));
     nextParams.set("page", String(Math.max(1, curPage - 1)));
+    if (scoreBand) {
+      nextParams.delete("after");
+      nextParams.delete("before");
+    } else {
+      if (!pageInfo?.startCursor) return;
+      nextParams.set("before", pageInfo.startCursor);
+      nextParams.delete("after");
+    }
     setSearchParams(nextParams);
-  }, [data?.productsPageInfo, data?.productsPageSize, searchParams, setSearchParams]);
+  }, [data?.productsPageInfo, data?.productsPageSize, scoreBand, searchParams, setSearchParams]);
 
   const onProductsRowsPerPageChange = useCallback(
     (value) => {
@@ -1367,6 +1694,7 @@ const filteredBlogArticles = useMemo(() => {
       next.set("category", category || "");
       next.set("collection", collection || "");
       next.set("meta", meta || "");
+      next.set("score", scoreBand || "");
 
       // Reset cursor pagination only when filters/search/limit changed (not on page navigation)
       const prevQ = searchParams.get("q") || "";
@@ -1375,6 +1703,7 @@ const filteredBlogArticles = useMemo(() => {
       const prevCategory = searchParams.get("category") || "";
       const prevCollection = searchParams.get("collection") || "";
       const prevMeta = searchParams.get("meta") || "";
+      const prevScore = searchParams.get("score") || "";
       const prevLimit = String(searchParams.get("limit") || 25);
       const nextLimit = String(data?.productsPageSize || Number(searchParams.get("limit") || 25));
 
@@ -1385,6 +1714,7 @@ const filteredBlogArticles = useMemo(() => {
         prevCategory !== (category || "") ||
         prevCollection !== (collection || "") ||
         prevMeta !== (meta || "") ||
+        prevScore !== (scoreBand || "") ||
         prevLimit !== nextLimit;
 
       if (shouldResetPagination) {
@@ -1409,6 +1739,7 @@ const filteredBlogArticles = useMemo(() => {
     category,
     collection,
     meta,
+    scoreBand,
     lang,
     data?.productsPageSize,
     searchParams,
@@ -1454,20 +1785,52 @@ const filteredBlogArticles = useMemo(() => {
 
   const clearAllFilters = useCallback(() => {
     setQueryValue("");
+    setStatusTab("all");
     setTag("");
     setCategory("");
     setCollection("");
     setMeta("");
+    setScoreBand("");
+    const next = new URLSearchParams(searchParams);
+    ["q", "status", "tag", "category", "collection", "meta", "score", "after", "before"].forEach((key) => next.delete(key));
+    next.set("tab", "products");
+    next.set("page", "1");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const excludeSelectedProducts = useCallback(() => {
+    if (selectedTab !== "products" || !selectedResources.length) return;
+    setExcludedProductIds((current) => {
+      const next = new Set(current);
+      selectedResources.forEach((id) => next.add(String(id)));
+      return next;
+    });
+    handleProductSelectionChange("all", []);
+  }, [handleProductSelectionChange, selectedResources, selectedTab]);
+
+  const restoreExcludedProducts = useCallback(() => {
+    setExcludedProductIds(new Set());
   }, []);
 
-  const selectedCount = selectedResources.length;
+  const selectedCount = rememberedProductIds.length;
   const hasSelection = selectedCount > 0;
+  const excludedCount = excludedProductIds.size;
 
-  const selectedImageCount = selectedImageResources.length;
+  const selectedImageCount = selectedImageIds.length;
   const hasImageSelection = selectedImageCount > 0;
 
   const freeRemaining = Number(free.remaining ?? BILLING_PLANS.FREE.monthlyProductLimit);
   const exceedsFreeLimit = !billing.isPro && selectedCount > 0 && selectedCount > freeRemaining;
+  const selectedProductsForGeneration = useMemo(
+    () => (products || []).filter((product) => selectedResources.includes(product.id) && !generationExcludedIds.has(String(product.id))),
+    [generationExcludedIds, products, selectedResources],
+  );
+  const activeSelectedCount = rememberedProductIds.filter((id) => !generationExcludedIds.has(String(id))).length;
+  const generationExceedsFreeLimit = !billing.isPro && activeSelectedCount > freeRemaining;
+  const openProductsGenModal = useCallback(() => {
+    setGenerationExcludedIds(new Set());
+    setProductsGenModalOpen(true);
+  }, []);
 
   const billingUrl = useMemo(() => {
     const qs = new URLSearchParams(location.search || "");
@@ -1475,14 +1838,45 @@ const filteredBlogArticles = useMemo(() => {
   }, [location.search]);
 
   const genError = startGenFetcher.data?.ok === false ? startGenFetcher.data : null;
+  const startedJobItems = Array.isArray(startedJob?.items) ? startedJob.items : [];
+  const startedJobDone = Boolean(startedJob && (startedJob.finishedAt || ["success", "failed"].includes(String(startedJob.status || "").toLowerCase())));
+  const startedJobSucceeded = Number(startedJob?.okCount || 0);
+  const startedJobFailed = Number(startedJob?.failedCount || 0);
+  const startedJobSkipped = Math.max(0, Number(startedJob?.total || startedJobItems.length || 0) - startedJobSucceeded - startedJobFailed);
+  const startedJobTitleChanges = startedJobItems.filter((item) => String(item?.status || "").toLowerCase() === "success" && String(item?.seoTitle || "").trim()).length;
+  const startedJobDescriptionChanges = startedJobItems.filter((item) => String(item?.status || "").toLowerCase() === "success" && String(item?.seoDescription || "").trim()).length;
+
+  const selectFirstTen = useCallback(() => {
+    handleProductSelectionChange("all", filteredProducts.slice(0, 10).map((product) => product.id));
+  }, [filteredProducts, handleProductSelectionChange]);
+  const selectMissingMetadata = useCallback(() => {
+    handleProductSelectionChange("all", filteredProducts.filter((product) => !String(product?.seo?.title || "").trim() || !String(product?.seo?.description || "").trim()).map((product) => product.id));
+  }, [filteredProducts, handleProductSelectionChange]);
+  const selectMissingImages = useCallback(() => {
+    handleProductSelectionChange("all", filteredProducts.filter((product) => !String(product?.featuredImage?.altText || "").trim()).map((product) => product.id));
+  }, [filteredProducts, handleProductSelectionChange]);
+  const selectLowScores = useCallback(() => {
+    handleProductSelectionChange(
+      "all",
+      filteredProducts
+        .filter((product) => Number(seoAuditById.get(String(product.id))?.score ?? 0) < 70)
+        .map((product) => product.id),
+    );
+  }, [filteredProducts, handleProductSelectionChange, seoAuditById]);
+  const tabLabel = (id, label) => {
+    if (id === "products" && selectedCount) return `${label} · ${selectedCount} ${t("selected")}`;
+    if (id === "images" && selectedImageCount) return `${label} · ${selectedImageCount} ${t("selected")}`;
+    if (id === "articles" && selectedBlogIds.length) return `${label} · ${selectedBlogIds.length} ${t("selected")}`;
+    return label;
+  };
 
   
   const bulkGenerate = useCallback(() => {
     if (!genTitle && !genDescription) return;
     if (exceedsFreeLimit) return;
 
-    const selected = (products || []).filter((p) => (selectedResources || []).includes(p.id));
-    const ids = selected.map((p) => String(p.id));
+    const selected = (products || []).filter((p) => (rememberedProductIds || []).includes(String(p.id)) && !generationExcludedIds.has(String(p.id)));
+    const ids = (rememberedProductIds || []).filter((id) => !generationExcludedIds.has(String(id)));
 
     const titlesById = {};
     for (const p of selected) titlesById[String(p.id)] = p.title || "";
@@ -1510,7 +1904,7 @@ const filteredBlogArticles = useMemo(() => {
     genTitle,
     genDescription,
     products,
-    selectedResources,
+    rememberedProductIds,
     startGenFetcher,
     queryValue,
     statusTab,
@@ -1520,6 +1914,7 @@ const filteredBlogArticles = useMemo(() => {
     meta,
     lang,
     exceedsFreeLimit,
+    generationExcludedIds,
   ]);
 
 const bulkGenerateBlog = useCallback(() => {
@@ -1530,7 +1925,7 @@ const bulkGenerateBlog = useCallback(() => {
   startGenFetcher.submit(
     {
       intent: "start_generate_blog",
-      articleIds: JSON.stringify(selectedBlogIds),
+      articleIds: JSON.stringify(selectedArticleIds),
       titlesJson: JSON.stringify(titlesById),
       language: lang,
       settingsJson: JSON.stringify(data.settings || {}),
@@ -1540,20 +1935,20 @@ const bulkGenerateBlog = useCallback(() => {
     },
     { method: "post" },
   );
-}, [billing.isPro, blogGenTitle, blogGenDescription, blogArticles, selectedBlogIds, startGenFetcher, lang, data.settings]);
+}, [billing.isPro, blogGenTitle, blogGenDescription, blogArticles, selectedArticleIds, startGenFetcher, lang, data.settings]);
 
   const productsPromotedBulkActions = useMemo(() => {
     const disabled = !hasSelection || (!genTitle && !genDescription) || exceedsFreeLimit || (!billing.isPro && freeRemaining <= 0);
     return [
       {
         content: "Generate",
-        onAction: () => setProductsGenModalOpen(true),
+        onAction: openProductsGenModal,
         disabled,
       },
     ];
-  }, [hasSelection, genTitle, genDescription, exceedsFreeLimit, billing.isPro, freeRemaining]);
+  }, [hasSelection, genTitle, genDescription, exceedsFreeLimit, billing.isPro, freeRemaining, openProductsGenModal]);
 
-  const blogHasSelection = selectedBlogIds.length > 0;
+  const blogHasSelection = selectedArticleIds.length > 0;
   const blogPromotedBulkActions = useMemo(() => {
     const disabled = !billing.isPro || !blogHasSelection || (!blogGenTitle && !blogGenDescription);
     return [
@@ -1565,15 +1960,93 @@ const bulkGenerateBlog = useCallback(() => {
     ];
   }, [billing.isPro, blogHasSelection, blogGenTitle, blogGenDescription]);
 
+  const onWorkspaceProductSelectionChange = useCallback((ids) => {
+    const normalized = (ids || []).map(String);
+    setRememberedProductIds(normalized);
+    handleSelectionChange("all", normalized.length > 0);
+  }, [handleSelectionChange]);
+
+  const onWorkspaceImageSelectionChange = useCallback((ids) => {
+    setSelectedImageIds((ids || []).map(String));
+  }, []);
+
+  const onWorkspaceArticleSelectionChange = useCallback((ids) => {
+    setSelectedArticleIds((ids || []).map(String));
+  }, []);
+
+  const clearWorkspaceImageFilters = useCallback(() => {
+    setImageQueryValue("");
+    setImageAltTab("all");
+    setImageStatusSelected([]);
+    const next = new URLSearchParams(searchParams);
+    ["img_q", "img_alt", "img_status"].forEach((key) => next.delete(key));
+    next.set("tab", "images");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const clearWorkspaceBlogFilters = useCallback(() => {
+    setBlogQueryValue("");
+    setBlogStatusTab("all");
+    setBlogSeoStatus("");
+    setBlogNamesSelected([]);
+    const next = new URLSearchParams(searchParams);
+    ["article_q", "article_status", "article_meta", "article_blog"].forEach((key) => next.delete(key));
+    next.set("tab", "articles");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const selectProductsPage = useCallback((ids) => {
+    const normalized = (ids || []).map(String);
+    setRememberedProductIds(normalized);
+    handleSelectionChange("all", normalized);
+  }, [handleSelectionChange]);
+
+  const selectAllProducts = useCallback((ids) => {
+    const normalized = (ids || []).map(String);
+    setRememberedProductIds(normalized);
+    handleSelectionChange("all", normalized);
+  }, [handleSelectionChange]);
+
+  const selectImagesPage = useCallback((ids) => setSelectedImageIds((ids || []).map(String)), []);
+  const selectAllImages = useCallback((ids) => setSelectedImageIds((ids || []).map(String)), []);
+  const selectBlogPage = useCallback((ids) => setSelectedArticleIds((ids || []).map(String)), []);
+  const selectAllBlog = useCallback((ids) => setSelectedArticleIds((ids || []).map(String)), []);
+
+  const saveImageAlt = useCallback(() => {
+    if (!imagePreviewRow?.mediaId) return;
+    updateAltFetcher.submit({ intent: "update_alt_text", mediaId: imagePreviewRow.mediaId, altText: imageAltDraft }, { method: "post" });
+  }, [imageAltDraft, imagePreviewRow, updateAltFetcher]);
+
+  const startWorkspaceGeneration = useCallback(() => {
+    setProductsGenModalOpen(false);
+    bulkGenerate();
+  }, [bulkGenerate]);
+
+  const workspaceGenerationJob = startedJob && !startedJobDone
+    ? {
+        processed: startedJobSucceeded + startedJobFailed,
+        total: Number(startedJob.total || 0),
+        progress: Math.min(100, Math.round(((startedJobSucceeded + startedJobFailed) / Math.max(1, Number(startedJob.total || 1))) * 100)),
+      }
+    : null;
+
+  const openWorkspaceHistory = useCallback(() => {
+    window.location.assign(`/app/generation-history/${encodeURIComponent(startedJobId)}${location.search || ""}`);
+  }, [location.search, startedJobId]);
+
+  const startedJobHistoryUrl = startedJobId
+    ? `/app/generation-history/${encodeURIComponent(startedJobId)}${location.search || ""}`
+    : "";
+
 
 
 
   const bulkGenerateImages = useCallback(() => {
     if (!billing.isPro) return;
-    if (!selectedImageResources || selectedImageResources.length === 0) return;
+    if (!selectedImageIds || selectedImageIds.length === 0) return;
 
     // Build selected images payload with product context
-    const selectedSet = new Set(selectedImageResources.map(String));
+    const selectedSet = new Set(selectedImageIds.map(String));
     const selected = (filteredImageRows || [])
       .filter((r) => selectedSet.has(String(r.mediaId)))
       .map((r) => ({
@@ -1593,7 +2066,17 @@ const bulkGenerateBlog = useCallback(() => {
       },
       { method: "post" },
     );
-  }, [billing.isPro, selectedImageResources, filteredImageRows, startGenFetcher, lang]);
+  }, [billing.isPro, selectedImageIds, filteredImageRows, startGenFetcher, lang]);
+
+  const startWorkspaceImageGeneration = useCallback(() => {
+    setImageGenModalOpen(false);
+    bulkGenerateImages();
+  }, [bulkGenerateImages]);
+
+  const startWorkspaceBlogGeneration = useCallback(() => {
+    setBlogGenModalOpen(false);
+    bulkGenerateBlog();
+  }, [bulkGenerateBlog]);
 
   const statusTabs = useMemo(
     () => [
@@ -1826,6 +2309,9 @@ const bulkGenerateBlog = useCallback(() => {
     const seoStatus = seoTitle && seoDesc ? "filled" : (seoTitle || seoDesc ? "partial" : "empty");
     const seoLabel = seoStatus === "filled" ? "Filled" : seoStatus === "partial" ? "Missing" : "Empty";
     const seoTone = seoStatus === "filled" ? "success" : seoStatus === "partial" ? "warning" : "subdued";
+    const auditRow = seoAuditById.get(String(p.id));
+    const seoScore = Number.isFinite(Number(auditRow?.score)) ? Number(auditRow.score) : null;
+    const scoreTone = seoScore === null ? "subdued" : seoScore >= 85 ? "success" : seoScore >= 60 ? "warning" : "critical";
 
     return (
       <IndexTable.Row
@@ -1835,7 +2321,7 @@ const bulkGenerateBlog = useCallback(() => {
         selected={selectedResources.includes(p.id)}
       >
         <IndexTable.Cell>
-          <InlineStack gap="300" blockAlign="center" wrap={false}>
+          <InlineStack gap="300" blockAlign="center" wrap>
             <Thumbnail source={imageUrl || undefined} alt={imageAlt} size="small" />
             <BlockStack gap="050">
               {adminUrl ? (
@@ -1863,19 +2349,18 @@ const bulkGenerateBlog = useCallback(() => {
                   </Text>
                 </div>
               ) : null}
+              <Button size="slim" variant="plain" onClick={() => setProductPreview({ ...p, seoTitle, seoDesc })}>Improve / preview</Button>
             </BlockStack>
           </InlineStack>
         </IndexTable.Cell>
 
-        <IndexTable.Cell>
-          <Badge tone={tone}>{label}</Badge>
-        </IndexTable.Cell>
+        {visibleProductColumns.status ? <IndexTable.Cell><Badge tone={tone}>{label}</Badge></IndexTable.Cell> : null}
 
-        <IndexTable.Cell>
-          <Badge tone={seoTone}>{seoLabel}</Badge>
-        </IndexTable.Cell>
+        {visibleProductColumns.seoStatus ? <IndexTable.Cell><Badge tone={seoTone}>{seoLabel}</Badge></IndexTable.Cell> : null}
 
-        <IndexTable.Cell>
+        {visibleProductColumns.score ? <IndexTable.Cell><Badge tone={scoreTone}>{seoScore === null ? "—" : `${seoScore}/100`}</Badge></IndexTable.Cell> : null}
+
+        {visibleProductColumns.title ? <IndexTable.Cell>
           <div
             style={{
               maxWidth: 280,
@@ -1890,9 +2375,10 @@ const bulkGenerateBlog = useCallback(() => {
             <Text as="span" variant="bodySm" tone={seoTitle ? undefined : "subdued"}>
               {seoTitle ? seoTitle : "—"}
             </Text>
+            <Text as="span" variant="bodySm" tone="subdued">{seoTitle.length}/60</Text>
           </div>
-        </IndexTable.Cell>
-        <IndexTable.Cell>
+        </IndexTable.Cell> : null}
+        {visibleProductColumns.description ? <IndexTable.Cell>
           <div
             style={{
               maxWidth: 340,
@@ -1907,31 +2393,61 @@ const bulkGenerateBlog = useCallback(() => {
             <Text as="span" variant="bodySm" tone={seoDesc ? undefined : "subdued"}>
               {seoDesc ? seoDesc : "—"}
             </Text>
+            <Text as="span" variant="bodySm" tone="subdued">{seoDesc.length}/160</Text>
           </div>
-        </IndexTable.Cell>
+        </IndexTable.Cell> : null}
       </IndexTable.Row>
     );
   });
 
-  return (
-    <Page title="SEO Tools" fullWidth>
-      <BlockStack gap="400">
-{/* Top navigation (table-independent) */}
-        <InlineStack align="end">
-          <InlineStack gap="100">
-            {tabs.map((t) => (
-              <Button
-                key={t.id}
-                variant="tertiary"
-                pressed={selectedTab === t.id}
-                onClick={() => setTabById(t.id)}
-              >
-                {t.content}
-              </Button>
-            ))}
-          </InlineStack>
-        </InlineStack>
+  const activeProductFilterCount = selectedTags.length + selectedCategories.length + selectedCollections.length + selectedSeoStatuses.length + (scoreBand ? 1 : 0);
+  const activeImageFilterCount = imageStatusSelected.length + (imageQueryValue ? 1 : 0) + (imageAltTab !== "all" ? 1 : 0);
+  const activeBlogFilterCount = blogNamesSelected.length + (blogSeoStatus ? 1 : 0) + (blogQueryValue ? 1 : 0);
 
+  return (
+    <Page title={t("seoToolsTitle")} fullWidth>
+      <BlockStack gap="400">
+        {startedJobId ? (
+          <Banner tone={startedJobDone ? (startedJobFailed > 0 ? "warning" : "success") : "info"} title={startedJobDone ? "Generation complete" : "Generation started"}>
+            <BlockStack gap="200">
+              <InlineStack align="space-between" blockAlign="center" gap="200" wrap>
+                <Text as="p">{startedJob ? `${startedJobSucceeded + startedJobFailed} / ${Number(startedJob.total || 0)} ${t("itemsProcessed")}` : (isTurkish ? "İşleminiz başlatılıyor…" : "Your job is starting…")}</Text>
+                <Button onClick={() => window.location.assign(startedJobHistoryUrl)} variant="primary">{startedJobDone ? t("viewChanges") : t("viewProgress")}</Button>
+              </InlineStack>
+              {startedJob ? <ProgressBar progress={Math.min(100, Math.round(((startedJobSucceeded + startedJobFailed) / Math.max(1, Number(startedJob.total || 1))) * 100))} /> : null}
+              {startedJob ? <Text as="p" variant="bodySm" tone="subdued">{t("succeeded")}: {startedJobSucceeded} · {t("failed")}: {startedJobFailed} · {t("skipped")}: {startedJobSkipped}</Text> : null}
+              {startedJobDone ? (
+                <Banner tone="info">
+                  <BlockStack gap="100">
+                    <Text as="p" variant="bodySm">
+                      {String(startedJob.jobType || "PRODUCT_SEO") === "ALT_TEXT_IMAGES"
+                        ? `Changed ALT text: ${startedJobTitleChanges}`
+                        : `Changed meta titles: ${startedJobTitleChanges} · Changed meta descriptions: ${startedJobDescriptionChanges}`}
+                    </Text>
+                    <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? "Önceki ve yeni değerleri incelemek için Üretim Geçmişi'ni açın." : "Open Generation History to review each item and its previous/new values."}</Text>
+                  </BlockStack>
+                </Banner>
+              ) : null}
+            </BlockStack>
+          </Banner>
+        ) : null}
+        {!startedJobId && latestCompletedJob ? (
+          <Banner tone="info" title={isTurkish ? "Son yayınlanan SEO güncellemesi" : "Latest published SEO update"}>
+            <InlineStack align="space-between" blockAlign="center" gap="200" wrap>
+              <Text as="p" variant="bodySm">
+                {latestCompletedJob.okCount || 0} / {latestCompletedJob.total || 0} {t("itemsProcessed")}. {isTurkish ? "Üretim değerlerini karşılaştırın veya bu güncellemeyi geri alın." : "Compare the generated values or roll back this update from Generation History."}
+              </Text>
+              <Button onClick={() => window.location.assign(`/app/generation-history/${encodeURIComponent(latestCompletedJob.id)}${location.search || ""}`)} variant="secondary">
+                {t("compareRevert")}
+              </Button>
+            </InlineStack>
+          </Banner>
+        ) : null}
+        {selectedTab === "products" && excludedCount > 0 ? (
+          <Banner tone="info" action={{ content: `Restore ${excludedCount} excluded`, onAction: restoreExcludedProducts }}>
+            {excludedCount} selected product{excludedCount === 1 ? " is" : "s are"} temporarily excluded from this run.
+          </Banner>
+        ) : null}
         {genError ? (
           <Banner tone="critical" title="Generate failed">
             <Text as="p" variant="bodyMd">
@@ -1950,803 +2466,93 @@ const bulkGenerateBlog = useCallback(() => {
           </Banner>
         ) : null}
 
-      {/* Keep bulk-action bar background consistent (Shopify Admin-like) */}
-      <style>{`
-        .seoToolsProductsTable :is(.Polaris-IndexTable__BulkActions, .Polaris-IndexTable__BulkActionsWrapper, [class*="IndexTable__BulkActions"]) {
-          background: var(--p-color-bg-surface-secondary) !important;
-        }
-        .seoToolsBlogTable :is(.Polaris-IndexTable__BulkActions, .Polaris-IndexTable__BulkActionsWrapper, [class*="IndexTable__BulkActions"]) {
-          background: var(--p-color-bg-surface-secondary) !important;
-        }
-
-        /* Our pages already render the status tabs row. When using IndexFilters for the search panel,
-           hide its internal tabs row (otherwise it can render a blank/duplicate bar in some Polaris versions). */
-        .seoToolsFiltersPanel :is(.Polaris-IndexFilters__TabsWrapper, .Polaris-IndexFilters__Tabs, [class*="IndexFilters__Tabs"]) {
-          display: none !important;
-        }
-
-        /* Shopify-like compact Search/Filter activator (used on the right side of status tabs row)
-           We mimic Shopify Admin's small pill: no outer box, subtle background, divider between icons. */
-        .seoToolsSearchButton {
-          border-radius: 999px;
-        }
-        .seoToolsSearchButton:focus-visible {
-          outline: none;
-        }
-        .seoToolsSearchActivator {
-          display: inline-flex;
-          align-items: center;
-          padding: 4px 6px;
-          border-radius: 999px;
-          border: 1px solid var(--p-color-border);
-          background: var(--p-color-bg-surface-secondary);
-          box-shadow: none;
-        }
-        .seoToolsSearchActivator:hover {
-          background: var(--p-color-bg-surface-secondary-hover);
-        }
-        .seoToolsSearchActivator:active {
-          background: var(--p-color-bg-surface-secondary-active);
-        }
-        .seoToolsSearchActivatorPart {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          padding: 4px 6px;
-        }
-        .seoToolsSearchActivatorPart + .seoToolsSearchActivatorPart {
-          border-left: 1px solid var(--p-color-border);
-        }
-      `}</style>
-
-        <Layout>
-        <Layout.Section>
-          <Card>
-            <BlockStack gap="400">
-              {selectedTab === "products" ? (
-                <>
-                  {/* Products: status tabs (left) + search button (right) */}
-                  <InlineStack align="space-between" blockAlign="center">
-                    <ButtonGroup>
-                      {statusTabs.map((t) => (
-                        <Button
-                          key={t.key}
-                          variant="tertiary"
-                          pressed={statusTab === t.key}
-                          onClick={() => onStatusTabClick(t.key)}
-                        >
-                          {t.label}
-                        </Button>
-                      ))}
-                    </ButtonGroup>
-
-                    {/* Shopify Admin look: segmented Search + Filter buttons */}
-                    <ButtonGroup segmented>
-                      <Button
-                        icon={SearchIcon}
-                        accessibilityLabel="Search"
-                        onClick={() => {
-                          setProductsFiltersMode(IndexFiltersMode.Filtering);
-                          // focus the query input as soon as the panel is visible
-                          requestAnimationFrame(() => productsSearchInputRef.current?.focus?.());
-                        }}
-                      />
-                      <Button
-                        icon={FilterIcon}
-                        accessibilityLabel="Filters"
-                        onClick={() => setProductsFiltersMode(IndexFiltersMode.Filtering)}
-                      />
-                    </ButtonGroup>
-                  </InlineStack>
-
-                  {/* Products filters (Polaris IndexFilters) */}
-                  {selectedTab === "products" && productsFiltersMode === IndexFiltersMode.Filtering ? (
-                    <div className="seoToolsFiltersPanel">
-                      <IndexFilters
-                        tabs={[]}
-                        selected={0}
-                        onSelect={() => {}}
-                        mode={productsFiltersMode}
-                        setMode={setProductsFiltersMode}
-                        queryValue={queryValue}
-                        queryPlaceholder="Search across all products"
-                        onQueryChange={(value) => setQueryValue(value)}
-                        onQueryClear={() => setQueryValue("")}
-                        queryField={
-                          <TextField
-                            value={queryValue}
-                            onChange={setQueryValue}
-                            placeholder="Search across all products"
-                            prefix={<Icon source={SearchIcon} />}
-                            autoComplete="off"
-                            inputRef={productsSearchInputRef}
-                          />
-                        }
-                        filters={[
-                          {
-                            key: "tag",
-                            label: "Tag",
-                            filter: (
-                              <ChoiceList
-                                title="Tag"
-                                allowMultiple
-                                choices={tagOptions.map((t) => ({ label: t, value: t }))}
-                                selected={selectedTags}
-                                onChange={(sel) => setTag((sel || []).join(","))}
-                              />
-                            ),
-                            shortcut: true,
-                          },
-                          {
-                            key: "category",
-                            label: "Category",
-                            filter: (
-                              <ChoiceList
-                                title="Category"
-                                allowMultiple
-                                choices={categoryOptions.map((t) => ({ label: t, value: t }))}
-                                selected={selectedCategories}
-                                onChange={(sel) => setCategory((sel || []).join(","))}
-                              />
-                            ),
-                          },
-                          {
-                            key: "collection",
-                            label: "Collection",
-                            filter: (
-                              <ChoiceList
-                                title="Collection"
-                                allowMultiple
-                                choices={collectionOptions.map((t) => ({ label: t, value: t }))}
-                                selected={selectedCollections}
-                                onChange={(sel) => setCollection((sel || []).join(","))}
-                              />
-                            ),
-                          },
-                          {
-                            key: "meta",
-                            label: "SEO status",
-                            filter: (
-                              <ChoiceList
-                                title="SEO status"
-                                allowMultiple
-                                choices={[
-                                  { label: "Filled", value: "filled" },
-                                  { label: "Missing", value: "partial" },
-                                  { label: "Empty", value: "empty" },
-                                ]}
-                                selected={selectedSeoStatuses}
-                                onChange={(sel) => setMeta((sel || []).join(","))}
-                              />
-                            ),
-                          },
-                        ]}
-                        appliedFilters={[
-                          ...(selectedTags.length
-                            ? [
-                                {
-                                  key: "tag",
-                                  label: `Tag: ${selectedTags.join(", ")}`,
-                                  onRemove: () => setTag(""),
-                                },
-                              ]
-                            : []),
-                          ...(selectedCategories.length
-                            ? [
-                                {
-                                  key: "category",
-                                  label: `Category: ${selectedCategories.join(", ")}`,
-                                  onRemove: () => setCategory(""),
-                                },
-                              ]
-                            : []),
-                          ...(selectedCollections.length
-                            ? [
-                                {
-                                  key: "collection",
-                                  label: `Collection: ${selectedCollections.join(", ")}`,
-                                  onRemove: () => setCollection(""),
-                                },
-                              ]
-                            : []),
-                          ...(selectedSeoStatuses.length
-                            ? [
-                                {
-                                  key: "meta",
-                                  label: `SEO status: ${selectedSeoStatuses
-                                    .map((s) =>
-                                      s === "filled" ? "Filled" : s === "partial" ? "Missing" : "Empty",
-                                    )
-                                    .join(", ")}`,
-                                  onRemove: () => setMeta(""),
-                                },
-                              ]
-                            : []),
-                        ]}
-                        onClearAll={() => {
-                          clearAllFilters();
-                          setProductsFiltersMode(IndexFiltersMode.Default);
-                        }}
-                        cancelAction={{
-                          onAction: () => setProductsFiltersMode(IndexFiltersMode.Default),
-                          disabled: false,
-                          loading: false,
-                        }}
-                      />
-                    </div>
-                  ) : null}
-
-                  <Modal
-                    open={productsGenModalOpen}
-                    onClose={() => setProductsGenModalOpen(false)}
-                    title="Generate"
-                    primaryAction={{
-                      content: "Generate",
-                      onAction: () => {
-                        setProductsGenModalOpen(false);
-                        bulkGenerate();
-                      },
-                      disabled:
-                        (!genTitle && !genDescription) ||
-                        exceedsFreeLimit ||
-                        (!billing.isPro && freeRemaining <= 0),
-                      loading: startGenFetcher.state === "submitting",
-                    }}
-                    secondaryActions={[
-                      { content: "Cancel", onAction: () => setProductsGenModalOpen(false) },
-                    ]}
-                  >
-                    <Modal.Section>
-                      <BlockStack gap="300">
-                        <Text as="p" variant="bodyMd">
-                          Which fields should be generated for the selected products?
-                        </Text>
-                        <InlineStack gap="400">
-                          <Checkbox label="Title" checked={genTitle} onChange={setGenTitle} />
-                          <Checkbox label="Description" checked={genDescription} onChange={setGenDescription} />
-                        </InlineStack>
-                      </BlockStack>
-                    </Modal.Section>
-                  </Modal>
-
-                  <div className="seoToolsProductsTable" style={{ marginLeft: "calc(var(--p-space-400) * -1)", marginRight: "calc(var(--p-space-400) * -1)" }}>
-
-
-                    <IndexTable
-                      resourceName={{ singular: "product", plural: "products" }}
-                      itemCount={filteredProducts.length}
-                      selectable
-                      selectedItemsCount={allResourcesSelected ? "All" : selectedResources.length}
-                      onSelectionChange={handleSelectionChange}
-                      promotedBulkActions={productsPromotedBulkActions}
-                      headings={[
-                      { title: "Product" },
-                      { title: "Status" },
-                      { title: "SEO status" },
-                      { title: "Meta title" },
-                      { title: "Meta description" },
-                    ]}
-                    >
-                    {rowMarkup}
-                  </IndexTable>
-
-                    {data?.productsPageInfo ? (
-                      <div style={{ padding: "var(--p-space-300) var(--p-space-400)" }}>
-                        <InlineStack align="space-between" blockAlign="center" gap="400">
-                          <Text as="span" variant="bodySm" tone="subdued">
-                            {(() => {
-                              const total = Number(data?.productsTotalCount || 0);
-                              const limit = Number(data?.productsPageSize || 25);
-                              const page = Math.max(1, Number(searchParams.get("page") || 1));
-                              const start = total === 0 ? 0 : (page - 1) * limit + 1;
-                              const end = total === 0 ? 0 : Math.min(page * limit, total);
-                              return `${start}–${end} / ${total}`;
-                            })()}
-                          </Text>
-
-                          <InlineStack gap="300" blockAlign="center">
-                            <InlineStack gap="200" blockAlign="center">
-                              <Text as="span" variant="bodySm" tone="subdued">Rows</Text>
-                              <div style={{ width: 96 }}>
-                                <Select
-                                  label="Rows per page"
-                                  labelHidden
-                                  options={rowsPerPageOptions}
-                                  value={String(data?.productsPageSize || 25)}
-                                  onChange={onProductsRowsPerPageChange}
-                                />
-                              </div>
-                            </InlineStack>
-
-                            <Pagination
-                              hasPrevious={Boolean(data.productsPageInfo?.hasPreviousPage)}
-                              onPrevious={goProductsPrevPage}
-                              hasNext={Boolean(data.productsPageInfo?.hasNextPage)}
-                              onNext={goProductsNextPage}
-                            />
-                          </InlineStack>
-                        </InlineStack>
-                      </div>
-                    ) : null}
-                  </div>
-
-                  
-
-                  <Text as="p" variant="bodySm" tone="subdued">
-                    Generate creates a job for the selected products and redirects to Generation History.
-                  </Text>
-                </>
-              ) : selectedTab === "images" ? (
-                <BlockStack gap="300">
-                  {/* Images: status tabs (left) + search/filters buttons (right) */}
-                  <InlineStack align="space-between" blockAlign="center">
-                    <ButtonGroup>
-                      {imageTabs.map((t) => (
-                        <Button
-                          key={t.id}
-                          variant="tertiary"
-                          pressed={imageAltTab === t.id}
-                          onClick={() => onImageAltTabClick(t.id)}
-                        >
-                          {t.content}
-                        </Button>
-                      ))}
-                    </ButtonGroup>
-
-                    <ButtonGroup segmented>
-                      <Button
-                        icon={SearchIcon}
-                        accessibilityLabel="Search"
-                        onClick={() => {
-                          setImageFiltersMode(IndexFiltersMode.Filtering);
-                          requestAnimationFrame(() => imageSearchInputRef.current?.focus?.());
-                        }}
-                      />
-                      <Button
-                        icon={FilterIcon}
-                        accessibilityLabel="Filters"
-                        onClick={() => setImageFiltersMode(IndexFiltersMode.Filtering)}
-                      />
-                    </ButtonGroup>
-                  </InlineStack>
-
-                  {imageFiltersMode === IndexFiltersMode.Filtering ? (
-                    <div className="seoToolsFiltersPanel">
-                      <IndexFilters
-                        tabs={[]}
-                        selected={0}
-                        onSelect={() => {}}
-                        queryValue={imageQueryValue}
-                        queryPlaceholder="Search by product name"
-                        onQueryChange={onImageQueryChange}
-                        onQueryClear={() => onImageQueryChange("")}
-                        queryField={
-                          <TextField
-                            value={imageQueryValue}
-                            onChange={onImageQueryChange}
-                            placeholder="Search by product name"
-                            prefix={<Icon source={SearchIcon} />}
-                            autoComplete="off"
-                            inputRef={imageSearchInputRef}
-                          />
-                        }
-                        filters={imageFilters}
-                        appliedFilters={imageAppliedFilters}
-                        onClearAll={() => {
-                          onImageQueryChange("");
-                          onImageStatusChange([]);
-                          setImageFiltersMode(IndexFiltersMode.Default);
-                        }}
-                        cancelAction={{
-                          content: "Cancel",
-                          onAction: () => setImageFiltersMode(IndexFiltersMode.Default),
-                          disabled: false,
-                          loading: false,
-                        }}
-                        mode={imageFiltersMode}
-                        setMode={setImageFiltersMode}
-                      />
-                    </div>
-                  ) : null}
-
-<InlineStack align="space-between" blockAlign="center">
-                    <Text as="span" variant="bodyMd" fontWeight="semibold">
-                      {hasImageSelection ? `${selectedImageCount} image(s) selected` : "Select images to generate ALT text"}
-                    </Text>
-                    <Button
-                      variant="primary"
-                      onClick={bulkGenerateImages}
-                      disabled={!billing.isPro || !hasImageSelection}
-                      loading={startGenFetcher.state === "submitting"}
-                    >
-                      Generate ALT text
-                    </Button>
-                  </InlineStack>
-
-                  {!billing.isPro ? (
-                    <Banner
-                      tone="info"
-                      title="Pro feature"
-                      action={{ content: "Upgrade to Pro", url: billingUrl }}
-                    >
-                      <Text as="p" variant="bodyMd">
-                        Image ALT text generation is available on the Pro plan.
-                      </Text>
-                    </Banner>
-                  ) : null}
-
-                  {filteredImageRows.length === 0 ? (
-                    <Banner tone="warning" title="No images found">
-                      <Text as="p" variant="bodyMd">
-                        Try adjusting filters/search. Only MediaImage items are shown.
-                      </Text>
-                    </Banner>
-                  ) : (
-                    <>
-                  <Modal
-                    open={isImagePreviewOpen}
-                    onClose={closeImagePreview}
-                    title={imagePreviewRow?.productTitle ? `Image preview — ${imagePreviewRow.productTitle}` : "Image preview"}
-                    primaryAction={{
-                      content: "Save alt text",
-                      onAction: () => {
-                        if (!imagePreviewRow?.mediaId || !imagePreviewRow?.productId) return;
-                        const fd = new FormData();
-                        fd.set("intent", "update_image_alt");
-                        fd.set("productId", String(imagePreviewRow.productId));
-                        fd.set("mediaId", String(imagePreviewRow.mediaId));
-                        fd.set("altText", String(imageAltDraft || ""));
-                        updateAltFetcher.submit(fd, { method: "post" });
-                      },
-                      loading: updateAltFetcher.state === "submitting",
-                      disabled: !imagePreviewRow?.mediaId || !imagePreviewRow?.productId,
-                    }}
-                    secondaryActions={[{ content: "Close", onAction: closeImagePreview }]}
-                  >
-                    <Modal.Section>
-                      {imagePreviewRow ? (
-                        <BlockStack gap="300">
-                          {imageAltSaveError ? (
-                            <Banner tone="critical" title="Could not save alt text">
-                              <Text as="p" variant="bodyMd">{String(imageAltSaveError)}</Text>
-                            </Banner>
-                          ) : null}
-                          <Box>
-                            <img
-                              src={imagePreviewRow.url}
-                              alt={String(imageAltDraft || imagePreviewRow.productTitle || "")}
-                              style={{
-                                width: "100%",
-                                maxHeight: 420,
-                                objectFit: "contain",
-                                borderRadius: 8,
-                                display: "block",
-                              }}
-                            />
-                          </Box>
-                          <BlockStack gap="100">
-                            <Text as="p" variant="bodyMd" fontWeight="semibold">
-                              ALT text
-                            </Text>
-                            <TextField
-                              value={imageAltDraft}
-                              onChange={(v) => {
-                                setImageAltDraft(v);
-                                if (imageAltSaveError) setImageAltSaveError(null);
-                              }}
-                              placeholder="(empty)"
-                              multiline={3}
-                              autoComplete="off"
-                            />
-                          </BlockStack>
-                          <BlockStack gap="100">
-                            <Text as="p" variant="bodyMd" fontWeight="semibold">
-                              Media ID
-                            </Text>
-                            <Text as="p" variant="bodySm" tone="subdued">
-                              {imagePreviewRow.mediaId}
-                            </Text>
-                          </BlockStack>
-                        </BlockStack>
-                      ) : null}
-                    </Modal.Section>
-                  </Modal>
-
-<Card padding="0">
-                      <IndexTable
-                        resourceName={{ singular: "image", plural: "images" }}
-                        itemCount={filteredImageRows.length}
-                        selectedItemsCount={allImagesSelected ? "All" : selectedImageResources.length}
-                        onSelectionChange={handleImageSelectionChange}
-                        headings={[
-                          { title: "Image" },
-                          { title: "Product" },
-                          { title: "Status" },
-                          { title: "ALT text" },
-                          { title: "Actions" },
-                        ]}
-                      >
-                        {filteredImageRows.map((r, index) => (
-                          <IndexTable.Row
-                            id={r.mediaId}
-                            key={r.mediaId}
-                            position={index}
-                            selected={selectedImageResources.includes(r.mediaId)}
-                          >
-                            <IndexTable.Cell>
-                              <Thumbnail source={r.url} alt={r.altTextEffective || r.productTitle} />
-                            </IndexTable.Cell>
-                            <IndexTable.Cell>
-                              <BlockStack gap="050">
-                                <Text as="span" variant="bodyMd" fontWeight="semibold">
-                                  {r.productTitle}
-                                </Text>
-                                <Text as="span" variant="bodySm" tone="subdued">
-                                  {r.mediaId}
-                                </Text>
-                              </BlockStack>
-                            </IndexTable.Cell>
-                            <IndexTable.Cell>
-                              <Badge tone={statusTone(r.productStatus)}>
-                                {statusLabelTr(r.productStatus)}
-                              </Badge>
-                            </IndexTable.Cell>
-                            <IndexTable.Cell>
-                              {r.altTextEffective ? (
-                                <Text as="span" variant="bodySm">
-                                  {truncate(r.altTextEffective, 90)}
-                                </Text>
-                              ) : (
-                                <InlineStack gap="200" blockAlign="center">
-                                  <Badge tone="warning">Empty</Badge>
-                                  <Text as="span" variant="bodySm" tone="subdued">(empty)</Text>
-                                </InlineStack>
-                              )}
-                            </IndexTable.Cell>
-
-                            <IndexTable.Cell>
-                              <Button
-                                variant="tertiary"
-                                onClick={() => openImagePreview(r)}
-                                disabled={!billing.isPro}
-                              >
-                                Preview
-                              </Button>
-                            </IndexTable.Cell>
-                          </IndexTable.Row>
-                        ))}
-                      </IndexTable>
-                    </Card>
-                    </>
-                  )}
-                </BlockStack>
-              ) : (
-                <BlockStack gap="300">
-                  {/* Blog articles: status tabs (left) + search button (right) */}
-                  <InlineStack align="space-between" blockAlign="center">
-                    <ButtonGroup>
-                      {blogTabs.map((t) => (
-                        <Button
-                          key={t.id}
-                          variant="tertiary"
-                          pressed={blogStatusTab === t.id}
-                          onClick={() => onBlogStatusTabClick(t.id)}
-                        >
-                          {t.content}
-                        </Button>
-                      ))}
-                    </ButtonGroup>
-
-                    <ButtonGroup segmented>
-                      <Button
-                        icon={SearchIcon}
-                        accessibilityLabel="Search"
-                        onClick={() => {
-                          setBlogFiltersMode(IndexFiltersMode.Filtering);
-                          requestAnimationFrame(() => blogSearchInputRef.current?.focus?.());
-                        }}
-                      />
-                      <Button
-                        icon={FilterIcon}
-                        accessibilityLabel="Filters"
-                        onClick={() => setBlogFiltersMode(IndexFiltersMode.Filtering)}
-                      />
-                    </ButtonGroup>
-                  </InlineStack>
-
-                  {blogFiltersMode === IndexFiltersMode.Filtering ? (
-                  <div className="seoToolsFiltersPanel">
-                    <IndexFilters
-                      tabs={[]}
-                      selected={0}
-                      onSelect={() => {}}
-                      queryValue={blogQueryValue}
-                      queryPlaceholder="Search blog articles"
-                      onQueryChange={setBlogQueryValue}
-                      onQueryClear={() => setBlogQueryValue("")}
-                      queryField={
-                        <TextField
-                          value={blogQueryValue}
-                          onChange={setBlogQueryValue}
-                          placeholder="Search blog articles"
-                          prefix={<Icon source={SearchIcon} />}
-                          autoComplete="off"
-                          inputRef={blogSearchInputRef}
-                        />
-                      }
-                      filters={blogFilters}
-                      appliedFilters={blogAppliedFilters}
-                      onClearAll={() => {
-                        setBlogQueryValue("");
-                        setBlogNamesSelected([]);
-                        setBlogSeoStatus("");
-                        setBlogFiltersMode(IndexFiltersMode.Default);
-                      }}
-                      cancelAction={{
-                        content: "Cancel",
-                        onAction: () => setBlogFiltersMode(IndexFiltersMode.Default),
-                        disabled: false,
-                        loading: false,
-                      }}
-                      mode={blogFiltersMode}
-                      setMode={setBlogFiltersMode}
-                    />
-                  </div>
-                  ) : null}
-
-                  <Modal
-                    open={blogGenModalOpen}
-                    onClose={() => setBlogGenModalOpen(false)}
-                    title="Generate"
-                    primaryAction={{
-                      content: "Generate",
-                      onAction: () => {
-                        setBlogGenModalOpen(false);
-                        bulkGenerateBlog();
-                      },
-                      disabled: !billing.isPro || (!blogGenTitle && !blogGenDescription),
-                      loading: startGenFetcher.state === "submitting",
-                    }}
-                    secondaryActions={[
-                      { content: "Cancel", onAction: () => setBlogGenModalOpen(false) },
-                    ]}
-                  >
-                    <Modal.Section>
-                      <BlockStack gap="300">
-                        <Text as="p" variant="bodyMd">
-                          Which fields should be generated for the selected blog articles?
-                        </Text>
-                        <InlineStack gap="400">
-                          <Checkbox label="Title" checked={blogGenTitle} onChange={setBlogGenTitle} />
-                          <Checkbox label="Description" checked={blogGenDescription} onChange={setBlogGenDescription} />
-                        </InlineStack>
-                      </BlockStack>
-                    </Modal.Section>
-                  </Modal>
-
-                  <div
-                    className="seoToolsBlogTable"
-                    style={{
-                      position: "relative",
-                      marginLeft: "calc(var(--p-space-400) * -1)",
-                      marginRight: "calc(var(--p-space-400) * -1)",
-                    }}
-                  >
-                  {!billing.isPro ? (
-                    <div style={{ padding: "0 var(--p-space-400) var(--p-space-300)" }}>
-                      <Banner
-                        tone="info"
-                        title="Pro feature"
-                        action={{ content: "Upgrade to Pro", url: billingUrl }}
-                      >
-                        <Text as="p" variant="bodyMd">
-                          Blog article generation is available on the Pro plan.
-                        </Text>
-                      </Banner>
-                    </div>
-                  ) : null}
-                  <IndexTable
-                    resourceName={{ singular: "article", plural: "articles" }}
-                      itemCount={filteredBlogArticles.length}
-                      selectedItemsCount={allBlogSelected ? "All" : selectedBlogIds.length}
-                      onSelectionChange={handleBlogSelectionChange}
-                    promotedBulkActions={blogPromotedBulkActions}
-                      headings={[
-                      { title: "Article" },
-                      { title: "Blog" },
-                      { title: "Status" },
-                      { title: "SEO status" },
-                      { title: "SEO title" },
-                      { title: "SEO description" },
-                    ]}
-                    >
-                    {pagedBlogArticles.map((a, index) => (
-                      <IndexTable.Row
-                        id={a.id}
-                        key={a.id}
-                        position={index}
-                        selected={selectedBlogIds.includes(a.id)}
-                      >
-                        <IndexTable.Cell>
-                          <Text as="span" variant="bodyMd" fontWeight="medium">
-                            {a.title}
-                          </Text>
-                        </IndexTable.Cell>
-                        <IndexTable.Cell>{a.blogTitle}</IndexTable.Cell>
-                        <IndexTable.Cell>
-                          <Badge tone={a.isPublished ? "success" : "attention"}>
-                            {a.isPublished ? "Published" : "Draft"}
-                          </Badge>
-                        </IndexTable.Cell>
-                        <IndexTable.Cell>
-                          {(() => {
-                            const t = String(a?.seoTitle || "").trim();
-                            const d = String(a?.seoDescription || "").trim();
-                            const st = t && d ? "filled" : (t || d ? "partial" : "empty");
-                            const lbl = st === "filled" ? "Filled" : st === "partial" ? "Missing" : "Empty";
-                            const tone = st === "filled" ? "success" : st === "partial" ? "warning" : "subdued";
-                            return <Badge tone={tone}>{lbl}</Badge>;
-                          })()}
-                        </IndexTable.Cell>
-                        <IndexTable.Cell>
-                          <Text as="span" variant="bodySm">
-                            {a.seoTitle || "—"}
-                          </Text>
-                        </IndexTable.Cell>
-                        <IndexTable.Cell>
-                          <Text as="span" variant="bodySm">
-                            {a.seoDescription || "—"}
-                          </Text>
-                        </IndexTable.Cell>
-                      </IndexTable.Row>
-                    ))}
-                  </IndexTable>
-
-                    <div style={{ padding: "var(--p-space-300) var(--p-space-400)" }}>
-                      <InlineStack align="space-between" blockAlign="center" gap="400">
-                        <Text as="span" variant="bodySm" tone="subdued">
-                          {(() => {
-                            const total = Number(filteredBlogArticles?.length || 0);
-                            const limit = Number(blogPageSize || 25);
-                            const page = Math.max(1, Number(blogPage || 1));
-                            const start = total === 0 ? 0 : (page - 1) * limit + 1;
-                            const end = total === 0 ? 0 : Math.min(page * limit, total);
-                            return `${start}–${end} / ${total}`;
-                          })()}
-                        </Text>
-
-                        <InlineStack gap="300" blockAlign="center">
-                          <InlineStack gap="200" blockAlign="center">
-                            <Text as="span" variant="bodySm" tone="subdued">Rows</Text>
-                            <div style={{ width: 96 }}>
-                              <Select
-                                label="Rows per page"
-                                labelHidden
-                                options={rowsPerPageOptions}
-                                value={String(blogPageSize || 25)}
-                                onChange={onBlogRowsPerPageChange}
-                              />
-                            </div>
-                          </InlineStack>
-
-                          <Pagination
-                            hasPrevious={blogPage > 1}
-                            onPrevious={goBlogPrevPage}
-                            hasNext={blogPage < blogTotalPages}
-                            onNext={goBlogNextPage}
-                          />
-                        </InlineStack>
-                      </InlineStack>
-                    </div>
-
-                  </div>
-
-                </BlockStack>
-              )}
-            </BlockStack>
-          </Card>
-        </Layout.Section>
-      </Layout>
+        <SeoToolsWorkspace
+          data={data}
+          isTurkish={isTurkish}
+          selectedTab={selectedTab}
+          tabs={tabs}
+          setTabById={setTabById}
+          products={products}
+          filteredProducts={filteredProducts}
+          seoAuditById={seoAuditById}
+          selectedProductIds={rememberedProductIds}
+          onProductSelectionChange={onWorkspaceProductSelectionChange}
+          selectedImageIds={selectedImageIds}
+          onImageSelectionChange={onWorkspaceImageSelectionChange}
+          filteredImageRows={filteredImageRows}
+          selectedArticleIds={selectedArticleIds}
+          onArticleSelectionChange={onWorkspaceArticleSelectionChange}
+          pagedBlogArticles={pagedBlogArticles}
+          productsGenModalOpen={productsGenModalOpen}
+          setProductsGenModalOpen={setProductsGenModalOpen}
+          imageGenModalOpen={imageGenModalOpen}
+          setImageGenModalOpen={setImageGenModalOpen}
+          blogGenModalOpen={blogGenModalOpen}
+          setBlogGenModalOpen={setBlogGenModalOpen}
+          genTitle={genTitle}
+          setGenTitle={setGenTitle}
+          genDescription={genDescription}
+          setGenDescription={setGenDescription}
+          blogGenTitle={blogGenTitle}
+          setBlogGenTitle={setBlogGenTitle}
+          blogGenDescription={blogGenDescription}
+          setBlogGenDescription={setBlogGenDescription}
+          startGeneration={startWorkspaceGeneration}
+          startImageGeneration={startWorkspaceImageGeneration}
+          startBlogGeneration={startWorkspaceBlogGeneration}
+          generationLoading={startGenFetcher.state !== "idle"}
+          generationJob={workspaceGenerationJob}
+          onGenerationHistory={openWorkspaceHistory}
+          isPro={billing.isPro}
+          freeRemaining={freeRemaining}
+          queryValue={queryValue}
+          onQueryChange={setQueryValue}
+          statusTab={statusTab}
+          onStatusChange={setStatusTab}
+          scoreBand={scoreBand}
+          onScoreBandChange={setScoreBand}
+          imageQueryValue={imageQueryValue}
+          onImageQueryChange={setImageQueryValue}
+          imageAltTab={imageAltTab}
+          onImageAltTabChange={setImageAltTab}
+          blogQueryValue={blogQueryValue}
+          onBlogQueryChange={setBlogQueryValue}
+          blogStatusTab={blogStatusTab}
+          onBlogStatusChange={setBlogStatusTab}
+          onClearFilters={clearAllFilters}
+          onClearImageFilters={clearWorkspaceImageFilters}
+          onClearBlogFilters={clearWorkspaceBlogFilters}
+          productsPageInfo={data.productsPageInfo}
+          productsPage={Math.max(1, Number(searchParams.get("page") || 1))}
+          productsPageSize={data.productsPageSize || 25}
+          productsTotalCount={Number(data.productsTotalCount || products.length)}
+          onProductsNext={goProductsNextPage}
+          onProductsPrev={goProductsPrevPage}
+          onProductsPageSizeChange={onProductsRowsPerPageChange}
+          blogPage={blogPage}
+          blogTotalPages={blogTotalPages}
+          blogPageSize={blogPageSize}
+          filteredBlogArticles={filteredBlogArticles}
+          onBlogNext={goBlogNextPage}
+          onBlogPrev={goBlogPrevPage}
+          onBlogPageSizeChange={onBlogRowsPerPageChange}
+          onSelectProductsPage={selectProductsPage}
+          onSelectAllProducts={selectAllProducts}
+          onSelectImagesPage={selectImagesPage}
+          onSelectAllImages={selectAllImages}
+          onSelectBlogPage={selectBlogPage}
+          onSelectAllBlog={selectAllBlog}
+          productPreview={productPreview}
+          setProductPreview={setProductPreview}
+          imagePreviewRow={imagePreviewRow}
+          isImagePreviewOpen={isImagePreviewOpen}
+          onImagePreview={openImagePreview}
+          onCloseImagePreview={closeImagePreview}
+          imageAltDraft={imageAltDraft}
+          setImageAltDraft={setImageAltDraft}
+          onSaveImageAlt={saveImageAlt}
+          imageSaveLoading={updateAltFetcher.state !== "idle"}
+        />
       </BlockStack>
     </Page>
   );
@@ -2758,6 +2564,15 @@ export function ErrorBoundary() {
   const err = useRouteError();
   // eslint-disable-next-line no-console
   console.error("SEO Tools ErrorBoundary:", err);
+
+  if (
+    isRouteErrorResponse(err) &&
+    err.status === 200 &&
+    typeof err.data === "string" &&
+    err.data.includes("cdn.shopify.com/shopifycloud/app-bridge.js")
+  ) {
+    return boundary.error(err);
+  }
 
   let bannerTitle = "Something went wrong";
   let message = "Unknown error";
@@ -2771,13 +2586,5 @@ export function ErrorBoundary() {
     message = String(err);
   }
 
-  return (
-    <Page title="SEO Tools" fullWidth>
-      <Banner tone="critical" title={bannerTitle}>
-        <Text as="p" variant="bodyMd">
-          {message}
-        </Text>
-      </Banner>
-    </Page>
-  );
+  return <Page title="SEO Tools" fullWidth><ErrorState title={bannerTitle} message={message} retryAction={{ content: "Try again", onClick: () => window.location.reload() }} helpAction={{ content: "Open support", url: "/app/support" }} /></Page>;
 }

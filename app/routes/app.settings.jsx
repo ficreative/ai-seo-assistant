@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import {
   useFetcher,
   useLoaderData,
-  useLocation,
   useRouteError,
   isRouteErrorResponse,
 } from "react-router";
+import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
+import { createTranslator } from "../i18n.js";
 import {
   Page,
   Layout,
@@ -18,8 +19,10 @@ import {
   Button,
   Banner,
   BlockStack,
+  InlineStack,
   Divider,
   Checkbox,
+  Modal,
 } from "@shopify/polaris";
 
 /**
@@ -100,7 +103,7 @@ async function setSettingsMetafield(admin, shopId, settingsObj) {
 export const loader = async ({ request }) => {
   const { admin } = await authenticate.admin(request);
   const { settings } = await getSettingsFromMetafield(admin);
-  return { settings: settings || null };
+  return { settings: settings || null, locale: new URL(request.url).searchParams.get("locale") || "en" };
 };
 
 export const action = async ({ request }) => {
@@ -132,11 +135,10 @@ export const action = async ({ request }) => {
 };
 
 export default function Settings() {
-  const { settings } = useLoaderData();
+  const { settings, locale } = useLoaderData();
+  const t = createTranslator(locale);
+  const isTurkish = String(locale || "en").toLowerCase().startsWith("tr");
   const fetcher = useFetcher();
-
-  const location = useLocation();
-  const q = location.search || "";
 
   const defaults = useMemo(
     () => ({
@@ -164,14 +166,42 @@ export default function Settings() {
   );
 
   const [form, setForm] = useState(defaults);
+  const [savedForm, setSavedForm] = useState(defaults);
   const [saved, setSaved] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const isDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(savedForm), [form, savedForm]);
+  const changedFields = useMemo(() => Object.keys(form).filter((key) => String(form[key] ?? "") !== String(savedForm[key] ?? "")), [form, savedForm]);
+  const validationErrors = useMemo(() => {
+    const errors = {};
+    const titleLimit = Number(form.titleMaxChars);
+    const descriptionLimit = Number(form.descriptionMaxChars);
+    if (!Number.isInteger(titleLimit) || titleLimit < 20 || titleLimit > 200) errors.titleMaxChars = isTurkish ? "20 ile 200 arasında bir değer girin." : "Enter a value between 20 and 200.";
+    if (!Number.isInteger(descriptionLimit) || descriptionLimit < 50 || descriptionLimit > 320) errors.descriptionMaxChars = isTurkish ? "50 ile 320 arasında bir değer girin." : "Enter a value between 50 and 320.";
+    if (String(form.titleTemplate || "").includes("{") && !String(form.titleTemplate || "").includes("}")) errors.titleTemplate = isTurkish ? "Şablon parantezlerini tamamlayın." : "Complete the template braces.";
+    if (String(form.descriptionTemplate || "").includes("{") && !String(form.descriptionTemplate || "").includes("}")) errors.descriptionTemplate = isTurkish ? "Şablon parantezlerini tamamlayın." : "Complete the template braces.";
+    return errors;
+  }, [form, isTurkish]);
+  const hasValidationErrors = Object.keys(validationErrors).length > 0;
 
   useEffect(() => {
-    if (settings) setForm({ ...defaults, ...settings });
+    const next = { ...defaults, ...(settings || {}) };
+    setForm(next);
+    setSavedForm(next);
   }, [defaults, settings]);
 
   useEffect(() => {
+    const onBeforeUnload = (event) => {
+      if (!isDirty) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty]);
+
+  useEffect(() => {
     if (fetcher?.data?.ok) {
+      setSavedForm(form);
       setSaved(true);
       window.setTimeout(() => setSaved(false), 2500);
     }
@@ -182,34 +212,61 @@ export default function Settings() {
     setForm((p) => ({ ...p, [key]: value }));
   };
 
-  const onSave = () => {
+  const submitSave = () => {
     const fd = new FormData();
     fd.set("intent", "save_settings");
     fd.set("settingsJson", JSON.stringify(form || {}));
     fetcher.submit(fd, { method: "post" });
   };
 
+  const onSave = () => {
+    if (isDirty && !hasValidationErrors) setPreviewOpen(true);
+  };
+  const resetDefaults = () => {
+    setForm({ ...defaults });
+    setSaved(false);
+  };
+
   return (
-    <Page title="Settings" fullWidth>
+    <Page title={t("settings")} fullWidth>
       <Layout>
         <Layout.Section>
           <Card>
             <BlockStack gap="400">
               {saved && (
-                <Banner tone="success" title="Saved">
-                  Settings saved successfully.
-                </Banner>
-              )}
+                  <Banner tone="success" title={isTurkish ? "Kaydedildi" : "Saved"}>
+                  {isTurkish ? "Ayarlar başarıyla kaydedildi." : "Settings saved successfully."}
+                  </Banner>
+                )}
+
+              {isDirty ? <Banner tone="warning" title={isTurkish ? "Kaydedilmemiş değişiklikler" : "Unsaved changes"}>{isTurkish ? "Bu sayfadan ayrılmadan veya kaydetmeden önce değişiklikleri inceleyin." : "Review the changes before leaving this page or saving."}</Banner> : null}
 
               {fetcher?.data?.ok === false && (
-                <Banner tone="critical" title="Save failed">
-                  {fetcher?.data?.error || "Unknown error"}
+                <Banner tone="critical" title={isTurkish ? "Kaydetme başarısız" : "Save failed"}>
+                  {fetcher?.data?.error || (isTurkish ? "Bilinmeyen hata" : "Unknown error")}
                 </Banner>
               )}
 
+              {hasValidationErrors ? (
+                <Banner tone="critical" title={isTurkish ? "Ayarları kontrol edin" : "Check your settings"}>
+                  <Text as="p" variant="bodySm">{isTurkish ? "Kaydetmeden önce hatalı alanları düzeltin." : "Fix the highlighted fields before saving."}</Text>
+                </Banner>
+              ) : null}
+
+              <BlockStack gap="200">
+                <Text as="h2" variant="headingMd">{isTurkish ? "Ayar bölümleri" : "Settings sections"}</Text>
+                <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? "Bir bölüme hızlıca gidin." : "Jump to a section."}</Text>
+                <InlineStack gap="200" wrap>
+                  <Button variant="plain" url="#generation-defaults">{isTurkish ? "Üretim varsayılanları" : "Generation defaults"}</Button>
+                  <Button variant="plain" url="#brand-voice">{isTurkish ? "Marka dili ve kurallar" : "Brand voice & rules"}</Button>
+                  <Button variant="plain" url="#templates">{isTurkish ? "Şablonlar" : "Templates"}</Button>
+                </InlineStack>
+              </BlockStack>
+
               <FormLayout>
+                <Text id="generation-defaults" as="h2" variant="headingMd">{isTurkish ? "Üretim varsayılanları" : "Generation defaults"}</Text>
                 <Select
-                  label="Language"
+                  label={isTurkish ? "AI çıktı dili" : "AI output language"}
                   options={[
                     { label: "Turkish (tr)", value: "tr" },
                     { label: "English (en)", value: "en" },
@@ -223,101 +280,103 @@ export default function Settings() {
                   value={form.language}
                   onChange={set("language")}
                 />
+                <Text as="p" variant="bodySm" tone="subdued">
+                  {isTurkish ? "Üretilen SEO başlıklarının, açıklamaların, ALT metinlerinin ve blog içeriklerinin dilini belirler. Shopify Admin veya uygulama arayüzü dilini değiştirmez." : "Controls the language of AI-generated SEO titles, descriptions, ALT text, and blog content. It does not change the Shopify Admin or app interface language."}
+                </Text>
+                {form.language !== savedForm.language ? <Banner tone="info" title={isTurkish ? "Dil önizlemesi" : "Language preview"}>{isTurkish ? `Yeni üretimler ${form.language.toUpperCase()} dilinde hazırlanacak. Kaydedince tüm üretim ekranlarında kullanılır.` : `New generations will use ${String(form.language).toUpperCase()}. Save to apply it across generation screens.`}</Banner> : null}
 
                 <Select
-                  label="Tone"
+                  label={isTurkish ? "Ton" : "Tone"}
                   options={[
-                    { label: "Default", value: "default" },
-                    { label: "Professional", value: "professional" },
-                    { label: "Friendly", value: "friendly" },
-                    { label: "Luxury", value: "luxury" },
-                    { label: "Playful", value: "playful" },
+                    { label: isTurkish ? "Varsayılan" : "Default", value: "default" },
+                    { label: isTurkish ? "Profesyonel" : "Professional", value: "professional" },
+                    { label: isTurkish ? "Samimi" : "Friendly", value: "friendly" },
+                    { label: isTurkish ? "Premium" : "Luxury", value: "luxury" },
+                    { label: isTurkish ? "Eğlenceli" : "Playful", value: "playful" },
                   ]}
                   value={form.tone}
                   onChange={set("tone")}
                 />
 
                 <Select
-                  label="Max length"
+                  label={isTurkish ? "Maksimum uzunluk" : "Max length"}
                   options={[
-                    { label: "Standard", value: "standard" },
-                    { label: "Short", value: "short" },
-                    { label: "Long", value: "long" },
+                    { label: isTurkish ? "Standart" : "Standard", value: "standard" },
+                    { label: isTurkish ? "Kısa" : "Short", value: "short" },
+                    { label: isTurkish ? "Uzun" : "Long", value: "long" },
                   ]}
                   value={form.maxLength}
                   onChange={set("maxLength")}
                 />
 
                 <Select
-                  label="API mode"
+                  label={isTurkish ? "API modu" : "API mode"}
                   options={[
-                    { label: "Auto", value: "auto" },
-                    { label: "Fast", value: "fast" },
-                    { label: "Quality", value: "quality" },
+                    { label: isTurkish ? "Otomatik" : "Auto", value: "auto" },
+                    { label: isTurkish ? "Hızlı" : "Fast", value: "fast" },
+                    { label: isTurkish ? "Kalite" : "Quality", value: "quality" },
                   ]}
                   value={form.apiMode}
                   onChange={set("apiMode")}
                 />
 
                 <Divider />
-                <Text as="h3" variant="headingMd">
-                  Brand voice & rules
-                </Text>
+                <Text id="brand-voice" as="h2" variant="headingMd">{isTurkish ? "Marka dili ve kurallar" : "Brand voice & rules"}</Text>
 
                 <TextField
-                  label="Brand name"
+                  label={isTurkish ? "Marka adı" : "Brand name"}
                   value={form.brandName}
                   onChange={set("brandName")}
                   autoComplete="off"
-                  helpText="Optional. Used in prompts and templates."
+                  helpText={isTurkish ? "İsteğe bağlıdır; istemlerde ve şablonlarda kullanılır." : "Optional. Used in prompts and templates."}
                 />
 
                 <TextField
-                  label="Brand voice (guidelines)"
+                  label={isTurkish ? "Marka dili (kurallar)" : "Brand voice (guidelines)"}
                   value={form.brandVoice}
                   onChange={set("brandVoice")}
                   autoComplete="off"
                   multiline={4}
-                  helpText="Write your tone, style rules, do/don't, example phrases, etc."
+                  helpText={isTurkish ? "Tonunuzu, stil kurallarınızı, yapılacakları/yapılmayacakları ve örnek ifadeleri yazın." : "Write your tone, style rules, do/don't, example phrases, etc."}
                 />
 
                 <TextField
-                  label="Target keyword"
+                  label={isTurkish ? "Hedef anahtar kelime" : "Target keyword"}
                   value={form.targetKeyword}
                   onChange={set("targetKeyword")}
                   autoComplete="off"
-                  helpText="Optional. The assistant will try to include it naturally."
+                  helpText={isTurkish ? "İsteğe bağlıdır; asistan doğal biçimde eklemeye çalışır." : "Optional. The assistant will try to include it naturally."}
                 />
 
                 <TextField
-                  label="Required keywords (comma-separated)"
+                  label={isTurkish ? "Zorunlu anahtar kelimeler (virgülle ayırın)" : "Required keywords (comma-separated)"}
                   value={form.requiredKeywords}
                   onChange={set("requiredKeywords")}
                   autoComplete="off"
-                  helpText="Example: drawer slide, telescopic rail, soft close"
+                  helpText={isTurkish ? "Örnek: çekmece rayı, teleskopik ray, frenli" : "Example: drawer slide, telescopic rail, soft close"}
                 />
 
                 <TextField
-                  label="Banned words (comma-separated)"
+                  label={isTurkish ? "Yasaklı kelimeler (virgülle ayırın)" : "Banned words (comma-separated)"}
                   value={form.bannedWords}
                   onChange={set("bannedWords")}
                   autoComplete="off"
-                  helpText="Words that should not appear in title/description."
+                  helpText={isTurkish ? "Başlıkta veya açıklamada görünmemesi gereken kelimeler." : "Words that should not appear in title/description."}
                 />
 
                 <Checkbox
-                  label="Allow emojis"
+                  label={isTurkish ? "Emojilere izin ver" : "Allow emojis"}
                   checked={Boolean(form.allowEmojis)}
                   onChange={(v) => set("allowEmojis")(Boolean(v))}
                 />
 
                 <Select
-                  label="Capitalization"
+                  label={isTurkish ? "Büyük/küçük harf kullanımı" : "Capitalization"}
                   options={[
-                    { label: "Title Case", value: "titlecase" },
-                    { label: "Sentence case", value: "sentence" },
+                    { label: isTurkish ? "Başlık biçimi" : "Title Case", value: "titlecase" },
+                    { label: isTurkish ? "Cümle biçimi" : "Sentence case", value: "sentence" },
                     { label: "UPPERCASE", value: "uppercase" },
-                    { label: "No preference", value: "none" },
+                    { label: isTurkish ? "Tercih yok" : "No preference", value: "none" },
                   ]}
                   value={form.capitalization}
                   onChange={set("capitalization")}
@@ -325,55 +384,75 @@ export default function Settings() {
 
                 <FormLayout.Group condensed>
                   <TextField
-                    label="SEO title max chars"
+                    label={isTurkish ? "SEO başlığı maksimum karakter" : "SEO title max chars"}
                     type="number"
                     value={String(form.titleMaxChars || "70")}
                     onChange={set("titleMaxChars")}
                     autoComplete="off"
+                    error={validationErrors.titleMaxChars}
                   />
                   <TextField
-                    label="SEO description max chars"
+                    label={isTurkish ? "SEO açıklaması maksimum karakter" : "SEO description max chars"}
                     type="number"
                     value={String(form.descriptionMaxChars || "160")}
                     onChange={set("descriptionMaxChars")}
                     autoComplete="off"
+                    error={validationErrors.descriptionMaxChars}
                   />
                 </FormLayout.Group>
 
                 <Divider />
-                <Text as="h3" variant="headingMd">
-                  Templates (optional)
-                </Text>
+                <Text id="templates" as="h2" variant="headingMd">{isTurkish ? "Şablonlar (isteğe bağlı)" : "Templates (optional)"}</Text>
 
                 <TextField
-                  label="Title template"
+                  label={isTurkish ? "Başlık şablonu" : "Title template"}
                   value={form.titleTemplate}
                   onChange={set("titleTemplate")}
                   autoComplete="off"
-                  helpText="Use placeholders: {productTitle}, {brand}, {keyword}"
+                  helpText={isTurkish ? "Değişkenleri kullanın: {productTitle}, {brand}, {keyword}" : "Use placeholders: {productTitle}, {brand}, {keyword}"}
+                  error={validationErrors.titleTemplate}
                 />
 
                 <TextField
-                  label="Description template"
+                  label={isTurkish ? "Açıklama şablonu" : "Description template"}
                   value={form.descriptionTemplate}
                   onChange={set("descriptionTemplate")}
                   autoComplete="off"
                   multiline={3}
-                  helpText="Use placeholders: {productTitle}, {brand}, {keyword}"
+                  helpText={isTurkish ? "Değişkenleri kullanın: {productTitle}, {brand}, {keyword}" : "Use placeholders: {productTitle}, {brand}, {keyword}"}
+                  error={validationErrors.descriptionTemplate}
                 />
 
-                <Button variant="primary" onClick={onSave} loading={fetcher.state !== "idle"}>
-                  Save settings
-                </Button>
+                <InlineStack align="space-between" gap="200" wrap>
+                  <InlineStack gap="200" wrap>
+                    <Button variant="primary" onClick={onSave} loading={fetcher.state !== "idle"} disabled={!isDirty || hasValidationErrors}>{t("save")} {isTurkish ? "ayarları" : "settings"}</Button>
+                    <Button onClick={resetDefaults} disabled={!isDirty}>{isTurkish ? "Varsayılana dön" : "Reset to defaults"}</Button>
+                  </InlineStack>
+                  {isDirty ? <Text as="span" variant="bodySm" tone="warning">{isTurkish ? `${changedFields.length} alan değişti` : `${changedFields.length} fields changed`}</Text> : null}
+                </InlineStack>
               </FormLayout>
 
               <Text as="p" variant="bodySm" tone="subdued">
-                These settings are stored per-shop and apply across devices. (Query string preserved: {q})
+                {isTurkish ? "Bu ayarlar mağaza bazında saklanır ve tüm cihazlarda uygulanır." : "These settings are stored per-shop and apply across devices."}
               </Text>
             </BlockStack>
           </Card>
         </Layout.Section>
       </Layout>
+      <Modal
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        title={isTurkish ? "Ayar değişikliklerini incele" : "Review settings changes"}
+        primaryAction={{ content: isTurkish ? "Değişiklikleri kaydet" : "Save changes", onAction: () => { setPreviewOpen(false); submitSave(); }, loading: fetcher.state !== "idle" }}
+        secondaryActions={[{ content: isTurkish ? "İptal" : "Cancel", onAction: () => setPreviewOpen(false) }]}
+      >
+        <Modal.Section>
+          <BlockStack gap="300">
+            <Text as="p">{isTurkish ? `${changedFields.length} ayar değişecek.` : `${changedFields.length} setting${changedFields.length === 1 ? "" : "s"} will change.`}</Text>
+            {changedFields.map((key) => <Text key={key} as="p" variant="bodySm"><strong>{key}</strong>: {String(savedForm[key] ?? "—")} → {String(form[key] ?? "—")}</Text>)}
+          </BlockStack>
+        </Modal.Section>
+      </Modal>
     </Page>
   );
 }
@@ -381,6 +460,15 @@ export default function Settings() {
 /** ---------------- error boundary ---------------- */
 export function ErrorBoundary() {
   const error = useRouteError();
+
+  if (
+    isRouteErrorResponse(error) &&
+    error.status === 200 &&
+    typeof error.data === "string" &&
+    error.data.includes("cdn.shopify.com/shopifycloud/app-bridge.js")
+  ) {
+    return boundary.error(error);
+  }
 
   let title = "Something went wrong";
   let message = "An unexpected error occurred.";

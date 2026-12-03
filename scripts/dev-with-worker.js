@@ -1,8 +1,22 @@
 #!/usr/bin/env node
 import { spawn, execSync } from "node:child_process";
+import "dotenv/config";
+
+const devRedisUrl = process.env.DEV_REDIS_URL || "redis://127.0.0.1:6379";
+// `.env` may intentionally describe the production deployment. Local `dev`
+// must still run in development mode and keep development dependencies active.
+const childEnv = {
+  ...process.env,
+  NODE_ENV: "development",
+  REDIS_URL: devRedisUrl,
+};
 
 function spawnProc(name, cmd, args) {
-  const p = spawn(cmd, args, { stdio: "inherit", shell: process.platform === "win32" });
+  const p = spawn(cmd, args, {
+    stdio: "inherit",
+    shell: process.platform === "win32",
+    env: childEnv,
+  });
   p.on("exit", (code, signal) => {
     if (signal) {
       console.log(`[dev-with-worker] ${name} exited with signal ${signal}`);
@@ -40,19 +54,18 @@ function shutdown(code) {
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 
-// Ensure DB schema is up to date before starting dev.
-// We use `db push` here because it's non-interactive and avoids migration drift
-// during local development when switching branches / zip versions.
+// Generate the local Prisma client without mutating whichever database is
+// configured in .env. Schema migrations are always an explicit operation.
 try {
-  console.log("[dev-with-worker] Ensuring Prisma client + DB schema...");
-  execSync("npx prisma generate", { stdio: "inherit" });
-  execSync("npx prisma db push", { stdio: "inherit" });
+  console.log("[dev-with-worker] Generating Prisma client...");
+  execSync("npx prisma generate", { stdio: "inherit", env: childEnv });
 } catch (e) {
   console.error("[dev-with-worker] Prisma setup failed. Fix the error above and re-run.");
   process.exit(1);
 }
 
-console.log("[dev-with-worker] Starting web (shopify app dev) + worker...");
-const web = spawnProc("web", "shopify", ["app", "dev"]);
+console.log(`[dev-with-worker] Starting web + worker with local Redis (${new URL(devRedisUrl).hostname})...`);
+// Forward optional Shopify CLI flags, e.g. `npm run dev -- --reset`.
+const web = spawnProc("web", "shopify", ["app", "dev", ...process.argv.slice(2)]);
 const worker = spawnProc("worker", "npm", ["run", "worker"]);
 procs = [web, worker];

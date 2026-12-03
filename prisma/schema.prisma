@@ -77,6 +77,11 @@ model SeoJob {
   // Telemetry
   totalAttempts     Int @default(0)
   totalRetryWaitMs  Int @default(0)
+  aiModel          String?
+  promptVersion    String?
+  inputTokens      Int @default(0)
+  outputTokens     Int @default(0)
+  visionInputCount Int @default(0)
 
   // Heartbeat (worker liveness)
   // Updated periodically while a job is being processed so we can detect stuck jobs reliably.
@@ -122,6 +127,15 @@ model SeoJobItem {
   genRetryWaitMs     Int @default(0)
   publishAttempts    Int @default(0)
   publishRetryWaitMs Int @default(0)
+
+  // Publish rollback snapshot
+  previousSeoTitle       String?
+  previousSeoDescription String?
+  previousAltText        String?
+  restorePrevious        Boolean  @default(false)
+  rollbackStatus         String   @default("idle") // idle | queued | running | success | failed
+  rollbackError          String?
+  rolledBackAt           DateTime?
 }
 
 // --- Mock Billing (dev/private apps) ---
@@ -148,4 +162,32 @@ model FreePlanUsageMonthly {
   updatedAt DateTime @updatedAt
 
   @@id([shop, month])
+}
+
+model SeoAuditSnapshot {
+  id          String   @id
+  shop        String
+  createdAt   DateTime @default(now())
+  averageScore Int
+  products    Int
+  healthy     Int
+  needsWork   Int
+  critical    Int
+
+  @@index([shop, createdAt])
+}
+
+model AppNotification {
+  id        String    @id @default(cuid())
+  shop      String
+  sourceKey String
+  kind      String
+  title     String
+  body      String
+  href      String?
+  createdAt DateTime  @default(now())
+  readAt    DateTime?
+
+  @@unique([shop, sourceKey])
+  @@index([shop, createdAt])
 }

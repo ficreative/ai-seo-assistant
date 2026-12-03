@@ -33,4 +33,6 @@ COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/scripts ./scripts
 COPY --from=builder /app/shopify.app.toml ./shopify.app.toml
 
-CMD ["npm","run","start:cloudrun"]
+# The default image role is the HTTP service. The Cloud Run worker pool uses
+# `npm run start:cloudrun:worker` as its command override.
+CMD ["npm","run","start:cloudrun:web"]

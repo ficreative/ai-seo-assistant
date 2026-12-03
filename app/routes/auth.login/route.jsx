@@ -31,7 +31,7 @@ export default function Index() {
   const hasError = Boolean(mergedErrors?.shop);
 
   return (
-    <Page title="AI SEO Assistant">
+    <Page fullWidth title="AI SEO Assistant">
       <Layout>
         <Layout.Section>
           <Card>

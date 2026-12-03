@@ -83,7 +83,7 @@ export async function loader({ request, params }) {
   return new Response(JSON.stringify(report, null, 2), {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Content-Disposition": `attachment; filename=\"${filename}\"`,
+      "Content-Disposition": `attachment; filename="${filename}"`,
       "Cache-Control": "no-store",
     },
   });

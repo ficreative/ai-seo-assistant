@@ -2,7 +2,7 @@
 
 client_id = "f6166e6ce7f9ce69ec133e1800dcf9db"
 name = "AI SEO Assistant"
-application_url = "https://ai-seo-assistant-125773504397.europe-west1.run.app"
+application_url = "https://ai-seo.fidevstudio.com"
 embedded = true
 
 [build]
@@ -12,20 +12,25 @@ automatically_update_urls_on_dev = true
 api_version = "2026-04"
 
   [[webhooks.subscriptions]]
+  uri = "/webhooks"
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+
+  [[webhooks.subscriptions]]
   topics = [ "app/uninstalled" ]
-  uri = "https://ai-seo-assistant-125773504397.europe-west1.run.app/webhooks/app/uninstalled"
+  uri = "/webhooks/app/uninstalled"
 
   [[webhooks.subscriptions]]
   topics = [ "app/scopes_update" ]
-  uri = "https://ai-seo-assistant-125773504397.europe-west1.run.app/webhooks/app/scopes_update"
-
-  # Mandatory compliance webhooks (customer privacy)
-  [[webhooks.subscriptions]]
-  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
-  uri = "https://ai-seo-assistant-125773504397.europe-west1.run.app/webhooks"
+  uri = "/webhooks/app/scopes_update"
 
 [access_scopes]
+# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
 scopes = "read_products,write_products,read_content,write_content"
+optional_scopes = [ ]
+use_legacy_install_flow = false
 
 [auth]
-redirect_urls = [ "https://ai-seo-assistant-125773504397.europe-west1.run.app/api/auth" ]
+redirect_urls = [
+  "https://ai-seo.fidevstudio.com/auth/login",
+  "https://ai-seo.fidevstudio.com/auth/callback"
+]

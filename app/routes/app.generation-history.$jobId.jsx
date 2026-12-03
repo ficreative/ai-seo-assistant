@@ -9,6 +9,7 @@ import {
   useRouteError,
   isRouteErrorResponse,
 } from "react-router";
+import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import prisma from "../db.server.js";
 import { authenticate } from "../shopify.server";
@@ -22,6 +23,7 @@ import {
   Page,
   Frame,
   Card,
+  Modal,
   Button,
   InlineStack,
   BlockStack,
@@ -36,6 +38,7 @@ import {
   Box,
   Toast,
   ProgressBar,
+  Tooltip,
 } from "@shopify/polaris";
 
 const SETTINGS_NAMESPACE = "ai_seo_assistant";
@@ -521,7 +524,7 @@ export async function action({ request, params }) {
         }),
         prisma.seoJobItem.updateMany({
           where: { jobId, id: { in: selectedIds } },
-          data: { publishStatus: "queued", publishError: null, publishedAt: null },
+          data: { publishStatus: "queued", publishError: null, publishedAt: null, restorePrevious: false },
         }),
         ...filtered.map((it) =>
           prisma.seoJobItem.updateMany({
@@ -584,7 +587,7 @@ export async function action({ request, params }) {
         }),
         prisma.seoJobItem.updateMany({
           where: { jobId, productId: { in: selectedIds } },
-          data: { publishStatus: "queued", publishError: null, publishedAt: null },
+          data: { publishStatus: "queued", publishError: null, publishedAt: null, restorePrevious: false },
         }),
         ...filtered.map((it) =>
           prisma.seoJobItem.updateMany({
@@ -671,6 +674,7 @@ export async function action({ request, params }) {
           publishStatus: "queued",
           publishError: null,
           publishedAt: null,
+          restorePrevious: false,
         },
       }),
 
@@ -706,6 +710,45 @@ export async function action({ request, params }) {
       queued: filtered.length,
       skipped: Math.max(0, valid.length - filtered.length),
     };
+  }
+
+  if (intent === "rollback_selected") {
+    const itemIds = safeParse(String(formData.get("itemIds") || "[]"), []);
+    const ids = Array.isArray(itemIds) ? itemIds.map(String).filter(Boolean) : [];
+    if (!ids.length) return { ok: false, error: "No items selected" };
+
+    const eligible = await prisma.seoJobItem.findMany({
+      where: {
+        jobId,
+        id: { in: ids },
+        OR: [
+          { previousSeoTitle: { not: null } },
+          { previousSeoDescription: { not: null } },
+          { previousAltText: { not: null } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (!eligible.length) return { ok: false, error: "No rollback snapshot is available for the selected items" };
+
+    await prisma.$transaction([
+      prisma.seoJobItem.updateMany({
+        where: { jobId, id: { in: eligible.map((item) => item.id) } },
+        data: {
+          restorePrevious: true,
+          rollbackStatus: "queued",
+          rollbackError: null,
+          publishStatus: "queued",
+          publishError: null,
+        },
+      }),
+      prisma.seoJob.update({
+        where: { id: jobId },
+        data: { phase: "publishing", status: "queued", publishStartedAt: new Date(), publishFinishedAt: null, lastError: null },
+      }),
+    ]);
+    await enqueueSeoJob(jobId, "publish");
+    return { ok: true, intent: "rollback_selected", queued: eligible.length };
   }
 
   // F: Regenerate selected items as a NEW job (keeps history clean)
@@ -1045,8 +1088,10 @@ export default function GenerationDetails() {
   const [publishedMap, setPublishedMap] = useState({});
   const [selected, setSelected] = useState({});
   const [showCompare, setShowCompare] = useState(true);
+  const [showApplyConfirm, setShowApplyConfirm] = useState(false);
   const [showFailedOnly, setShowFailedOnly] = useState(false);
   const [applyOnlyChanged, setApplyOnlyChanged] = useState(true);
+  const [visibleLimit, setVisibleLimit] = useState(50);
 
   // P1-7: toast UX
   const [toast, setToast] = useState(null);
@@ -1143,6 +1188,7 @@ export default function GenerationDetails() {
   const loading = !job;
 
   const isImageJob = useMemo(() => String(job?.jobType || "PRODUCT_SEO") === "ALT_TEXT_IMAGES", [job?.jobType]);
+  const isBlogJob = useMemo(() => String(job?.jobType || "PRODUCT_SEO") === "BLOG_SEO_META", [job?.jobType]);
 
   const itemKey = useCallback(
     (it) => {
@@ -1236,6 +1282,27 @@ export default function GenerationDetails() {
     }).length;
   }, [items, selected, itemKey]);
   const allSelected = selectedIds.length === items.length && items.length > 0;
+
+  const applySummary = useMemo(() => {
+    let changes = 0;
+    let unchanged = 0;
+    for (const k of selectedIds) {
+      const it = items.find((x) => itemKey(x) === String(k));
+      const edit = draftEdits?.[k] || {};
+      if (isImageJob) {
+        if (String(edit.seoTitle ?? it?.seoTitle ?? "") !== String(it?.seoDescription ?? "")) changes += 1;
+        else unchanged += 1;
+        continue;
+      }
+      const gid = toProductGid(it?.productId || k);
+      const live = publishedMap?.[gid] || liveSeoMap?.[gid] || {};
+      const titleChanged = fields.metaTitle && String(edit.seoTitle ?? it?.seoTitle ?? "") !== String(live.seoTitle ?? "");
+      const descChanged = fields.metaDescription && String(edit.seoDescription ?? it?.seoDescription ?? "") !== String(live.seoDescription ?? "");
+      if (titleChanged || descChanged) changes += 1;
+      else unchanged += 1;
+    }
+    return { changes, unchanged };
+  }, [selectedIds, items, itemKey, draftEdits, isImageJob, publishedMap, liveSeoMap, fields]);
 
   const toggleAll = useCallback(() => {
     const next = {};
@@ -1404,6 +1471,20 @@ export default function GenerationDetails() {
     actionFetcher.submit(fd, { method: "post" });
   }, [jobId, selectedIds, draftEdits, fields, actionFetcher, items, applyOnlyChanged, isImageJob, itemKey]);
 
+  const rollbackSelected = useCallback(() => {
+    const itemIds = items
+      .filter((item) => selected[itemKey(item)])
+      .filter((item) => item.previousSeoTitle != null || item.previousSeoDescription != null || item.previousAltText != null)
+      .map((item) => item.id);
+    if (!itemIds.length) return;
+    const fd = new FormData();
+    fd.set("intent", "rollback_selected");
+    fd.set("itemIds", JSON.stringify(itemIds));
+    actionFetcher.submit(fd, { method: "post" });
+  }, [items, selected, itemKey, actionFetcher]);
+
+  const rollbackEligibleSelectedCount = useMemo(() => items.filter((item) => selected[itemKey(item)] && (item.previousSeoTitle != null || item.previousSeoDescription != null || item.previousAltText != null)).length, [items, selected, itemKey]);
+
   const regenerateSelected = useCallback((onlyFailed = false) => {
     if (!jobId) return;
 
@@ -1527,6 +1608,32 @@ export default function GenerationDetails() {
     }
     return items.filter((it) => String(it?.status || "").toLowerCase() === "failed");
   }, [items, showFailedOnly, phase]);
+  const renderedItems = visibleItems.slice(0, visibleLimit);
+
+  const errorGroups = useMemo(() => {
+    const groups = new Map();
+    items.forEach((item) => {
+      const message = String(
+        (phase === "publishing" || phase === "published" ? item?.publishError : item?.error) || item?.publishError || item?.error || "",
+      ).trim();
+      if (!message) return;
+      const key = message.replace(/\s+/g, " ").slice(0, 120);
+      groups.set(key, (groups.get(key) || 0) + 1);
+    });
+    return Array.from(groups.entries()).sort((a, b) => b[1] - a[1]);
+  }, [items, phase]);
+
+  useEffect(() => {
+    setVisibleLimit(50);
+  }, [jobId, showFailedOnly]);
+
+  const timelineSteps = [
+    { key: "queued", label: "Queued", done: true, active: status === "queued" },
+    { key: "generating", label: "Generating", done: genDone, active: isGeneratingPhase },
+    { key: "generated", label: "Generated", done: genDone, active: phase === "generated" },
+    { key: "publishing", label: "Publishing", done: pubDone, active: isPublishingPhase },
+    { key: "published", label: "Published", done: phase === "published", active: phase === "published" },
+  ];
 
   const progressText = useMemo(() => {
     if (!job) return "";
@@ -1607,7 +1714,53 @@ export default function GenerationDetails() {
         fullWidth
       >
         <BlockStack gap="400">
+          <Box padding="300" background="bg-surface" borderRadius="200" shadow="300" style={{ position: "sticky", top: 0, zIndex: 3 }}>
+            <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
+              <InlineStack gap="200" blockAlign="center">
+                <Text as="span" fontWeight="semibold">{isImageJob ? "Image ALT" : isBlogJob ? "Blog SEO" : "Product SEO"}</Text>
+                <Badge tone={status === "success" ? "success" : status === "failed" ? "critical" : status === "running" ? "info" : "attention"}>{status || "queued"}</Badge>
+                <Text as="span" variant="bodySm" tone="subdued">Job #{jobId}</Text>
+              </InlineStack>
+              <Button size="slim" onClick={() => navigate(`/app/generation-history${backSearch}`)}>{"← History"}</Button>
+            </InlineStack>
+          </Box>
           {topStatusBar}
+
+          <Card>
+            <BlockStack gap="300">
+              <Text as="h2" variant="headingMd">Progress timeline</Text>
+              <InlineStack gap="300" wrap>
+                <Text as="p" variant="bodySm" tone="subdued">Generation: {genOk}/{total}</Text>
+                {(phase === "publishing" || phase === "published") ? <Text as="p" variant="bodySm" tone="subdued">Publish: {pubOk}/{publishTotal}</Text> : null}
+                {genFailed || pubFailed ? <Badge tone="critical">{genFailed + pubFailed} failed</Badge> : null}
+              </InlineStack>
+              <ProgressBar progress={phase === "publishing" || phase === "published" ? Math.round((pubProcessed / Math.max(1, publishTotal)) * 100) : Math.round((genProcessed / Math.max(1, total)) * 100)} accessibilityLabel="Job progress" />
+              <InlineStack gap="200" blockAlign="center" wrap>
+                {timelineSteps.map((step, index) => (
+                  <React.Fragment key={step.key}>
+                    <BlockStack gap="100" inlineAlign="center">
+                      <Badge tone={step.done ? "success" : step.active ? "info" : "subdued"}>
+                        {step.done ? "✓" : index + 1}
+                      </Badge>
+                      <Text as="span" variant="bodySm" tone={step.active || step.done ? "base" : "subdued"}>{step.label}</Text>
+                    </BlockStack>
+                    {index < timelineSteps.length - 1 ? <Text as="span" tone="subdued">→</Text> : null}
+                  </React.Fragment>
+                ))}
+              </InlineStack>
+            </BlockStack>
+          </Card>
+
+          {(job?.aiModel || job?.promptVersion) ? (
+            <Card>
+              <InlineStack gap="400" wrap>
+                <Text as="p" variant="bodySm"><strong>AI model:</strong> {job.aiModel || "—"}</Text>
+                <Text as="p" variant="bodySm"><strong>Prompt:</strong> {job.promptVersion || "—"}</Text>
+                <Text as="p" variant="bodySm"><strong>Tokens:</strong> {Number(job.inputTokens || 0).toLocaleString()} in / {Number(job.outputTokens || 0).toLocaleString()} out</Text>
+                {Number(job.visionInputCount || 0) > 0 ? <Text as="p" variant="bodySm"><strong>Images analyzed:</strong> {Number(job.visionInputCount)}</Text> : null}
+              </InlineStack>
+            </Card>
+          ) : null}
 
           {isStuck ? (
             <Banner
@@ -1690,6 +1843,21 @@ export default function GenerationDetails() {
           </BlockStack>
         </Banner>
 
+        {errorGroups.length ? (
+          <Card>
+            <BlockStack gap="200">
+              <Text as="h2" variant="headingMd">Errors grouped by cause</Text>
+              <Text as="p" tone="subdued" variant="bodySm">Retrying the grouped failures avoids opening every item one by one.</Text>
+              {errorGroups.slice(0, 5).map(([message, count]) => (
+                <InlineStack key={message} align="space-between" blockAlign="center" gap="200">
+                  <Text as="span" variant="bodySm">{message}</Text>
+                  <Badge tone="critical">{count} item{count === 1 ? "" : "s"}</Badge>
+                </InlineStack>
+              ))}
+            </BlockStack>
+          </Card>
+        ) : null}
+
         <Card>
           <BlockStack gap="300">
             <InlineStack align="space-between" blockAlign="center">
@@ -1768,13 +1936,28 @@ export default function GenerationDetails() {
                   />
                 </Box>
 
-                <Button
-                  onClick={publishSelected}
-                  disabled={selectedIds.length === 0 || actionFetcher.state !== "idle"}
-                  loading={actionFetcher.state !== "idle"}
-                >
-                  Apply selected
-                </Button>
+                <Tooltip content="Review the selected changes, then apply them to Shopify.">
+                  <span>
+                    <Button
+                      onClick={() => setShowApplyConfirm(true)}
+                      disabled={selectedIds.length === 0 || applySummary.changes === 0 || actionFetcher.state !== "idle"}
+                      loading={actionFetcher.state !== "idle"}
+                    >
+                      Apply selected
+                    </Button>
+                  </span>
+                </Tooltip>
+
+                {rollbackEligibleSelectedCount > 0 ? (
+                  <Button
+                    variant="secondary"
+                    tone="critical"
+                    onClick={rollbackSelected}
+                    disabled={actionFetcher.state !== "idle"}
+                  >
+                    Undo last publish ({rollbackEligibleSelectedCount})
+                  </Button>
+                ) : null}
 
                 <Button
                   variant="secondary"
@@ -1788,6 +1971,37 @@ export default function GenerationDetails() {
 
             <Divider />
 
+            <Modal
+              open={showApplyConfirm}
+              onClose={() => setShowApplyConfirm(false)}
+              title="Review changes before applying"
+              primaryAction={{
+                content: `Apply ${applySummary.changes} change${applySummary.changes === 1 ? "" : "s"}`,
+                onAction: () => {
+                  setShowApplyConfirm(false);
+                  publishSelected();
+                },
+                loading: actionFetcher.state !== "idle",
+              }}
+              secondaryActions={[{ content: "Cancel", onAction: () => setShowApplyConfirm(false) }]}
+            >
+              <Modal.Section>
+                <BlockStack gap="300">
+                  <Text as="p">
+                    {applySummary.changes} selected item{applySummary.changes === 1 ? "" : "s"} will be updated in Shopify.
+                  </Text>
+                  {applyOnlyChanged && applySummary.unchanged > 0 ? (
+                    <Text as="p" tone="subdued">
+                      {applySummary.unchanged} item{applySummary.unchanged === 1 ? "" : "s"} have no changes and will be skipped.
+                    </Text>
+                  ) : null}
+                  <Banner tone="warning">
+                    Review the side-by-side comparison and edit any generated text before confirming.
+                  </Banner>
+                </BlockStack>
+              </Modal.Section>
+            </Modal>
+
             {items.length === 0 ? (
               <Text as="p" tone="subdued">
                 No results found for this job.
@@ -1800,7 +2014,7 @@ export default function GenerationDetails() {
                   </Text>
                 ) : null}
 
-                {visibleItems.map((it) => {
+                {renderedItems.map((it) => {
                   const k = itemKey(it);
                   if (!k) return null;
 
@@ -2112,6 +2326,7 @@ export default function GenerationDetails() {
                     </Card>
                   );
                 })}
+                {renderedItems.length < visibleItems.length ? <InlineStack align="center"><Button onClick={() => setVisibleLimit((value) => value + 50)}>{`Load ${Math.min(50, visibleItems.length - renderedItems.length)} more`}</Button></InlineStack> : null}
               </BlockStack>
             )}
           </BlockStack>
@@ -2137,6 +2352,15 @@ export function ErrorBoundary() {
   const err = useRouteError();
   // eslint-disable-next-line no-console
   console.error("GenerationDetails ErrorBoundary:", err);
+
+  if (
+    isRouteErrorResponse(err) &&
+    err.status === 200 &&
+    typeof err.data === "string" &&
+    err.data.includes("cdn.shopify.com/shopifycloud/app-bridge.js")
+  ) {
+    return boundary.error(err);
+  }
 
   let title = "Generation Details crashed";
   let message = "Unknown error";

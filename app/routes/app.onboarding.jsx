@@ -1,11 +1,13 @@
-import { useLoaderData, useLocation } from "react-router";
+import { useLoaderData, useLocation, useRouteError, isRouteErrorResponse } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import {
   Page,
   Card,
   Text,
   BlockStack,
+  InlineGrid,
   InlineStack,
+  Box,
   Button,
   List,
   Banner,
@@ -17,6 +19,9 @@ import {
 import prisma from "../db.server.js";
 import { authenticate } from "../shopify.server";
 import { getBillingContext } from "../billing.gating.server.js";
+import { createTranslator, localeFromSearch } from "../i18n.js";
+import { auditCatalog } from "../seo-audit.js";
+import { ErrorState } from "../components/route-feedback.jsx";
 
 const SETTINGS_NAMESPACE = "ai_seo_assistant";
 const SETTINGS_KEY = "settings";
@@ -63,9 +68,18 @@ function jsonResponse(data, status = 200) {
 
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
-  const settings = await getSettingsFromMetafield(admin);
-
-  const billingCtx = await getBillingContext(session.shop);
+  let settings = {};
+  let billingCtx = { planKey: "free", isPro: false, mode: "live", free: { used: 0, remaining: 10, limit: 10 } };
+  try {
+    settings = await getSettingsFromMetafield(admin);
+  } catch (error) {
+    console.warn("Onboarding settings could not be loaded:", error);
+  }
+  try {
+    billingCtx = await getBillingContext({ shop: session.shop, admin });
+  } catch (error) {
+    console.warn("Onboarding billing context could not be loaded:", error);
+  }
 
   const billing = {
     planKey: billingCtx.planKey,
@@ -74,7 +88,7 @@ export const loader = async ({ request }) => {
     free: billingCtx.free,
   };
 
-  const [totalJobs, productJobs, imageJobs, blogJobs] = await Promise.all([
+  const [totalJobs, productJobs, imageJobs, blogJobs, productResponse] = await Promise.all([
     prisma.seoJob.count({
       where: { shop: session.shop },
     }),
@@ -87,7 +101,19 @@ export const loader = async ({ request }) => {
     prisma.seoJob.count({
       where: { shop: session.shop, jobType: "BLOG_SEO_META" },
     }),
+    admin.graphql(`#graphql
+      query OnboardingCatalogHealth {
+        products(first: 100, sortKey: UPDATED_AT, reverse: true) {
+          nodes {
+            id title seo { title description }
+            media(first: 20) { nodes { ... on MediaImage { image { altText } } } }
+          }
+        }
+      }
+    `),
   ]);
+  const productJson = await productResponse.json();
+  const catalog = auditCatalog(productJson?.data?.products?.nodes || []);
 
   return jsonResponse({
     shop: session.shop,
@@ -98,6 +124,8 @@ export const loader = async ({ request }) => {
       productJobs,
       imageJobs,
       blogJobs,
+      catalog: catalog.summary,
+      missingAltImages: catalog.rows.reduce((sum, row) => sum + Number(row.missingAlt || 0), 0),
     },
   });
 };
@@ -106,19 +134,26 @@ function clamp(n, min, max) {
   return Math.max(min, Math.min(max, n));
 }
 
+const languageLabels = {
+  tr: "Turkish",
+  en: "English",
+  de: "German",
+  fr: "French",
+  es: "Spanish",
+  it: "Italian",
+  nl: "Dutch",
+  pt: "Portuguese",
+};
+
 function DashboardCard({ children }) {
-  return (
-    <div className="gsCard">
-      <Card>
-        <div className="gsCardInner">{children}</div>
-      </Card>
-    </div>
-  );
+  return <Card>{children}</Card>;
 }
 
 export default function Onboarding() {
   const { settings, billing, stats } = useLoaderData();
   const location = useLocation();
+  const t = createTranslator(localeFromSearch(location.search));
+  const isTurkish = localeFromSearch(location.search) === "tr";
 
   const withSearch = (path) => {
     const search = location.search || "";
@@ -129,55 +164,66 @@ export default function Onboarding() {
       : `${path}${search}`;
   };
 
-  const isConfigured =
-    settings &&
-    (settings.brandName ||
-      settings.brandVoiceGuidelines ||
-      settings.targetKeyword);
+  const missingSettings = [
+    !settings?.brandName ? "Brand name" : null,
+    !settings?.targetKeyword ? "Target keyword" : null,
+    !settings?.language ? "Output language" : null,
+  ].filter(Boolean);
+  const isConfigured = missingSettings.length === 0;
+  const outputLanguage = String(settings?.language || "tr").slice(0, 2).toLowerCase();
 
   const stepSettings = Boolean(isConfigured);
   const stepProduct = (stats?.productJobs || 0) > 0;
   const stepReview = (stats?.totalJobs || 0) > 0;
   const stepImages = (stats?.imageJobs || 0) > 0;
   const stepBlog = (stats?.blogJobs || 0) > 0;
+  const catalogNeedsAttention = Number(stats?.catalog?.needsWork || 0) + Number(stats?.catalog?.critical || 0);
+  const missingAltImages = Number(stats?.missingAltImages || 0);
 
   const steps = [
     {
       key: "settings",
-      label: "Complete Settings",
+      label: isTurkish ? "Ayarları tamamla" : "Complete settings",
+      description: isTurkish ? "Marka, hedef kelime ve çıktı dilini belirleyin." : "Set your brand, target keyword, and output language.",
+      estimate: "1 min",
       done: stepSettings,
       href: "/app/settings",
     },
     {
       key: "product",
-      label: "Generate SEO for products",
+      label: isTurkish ? "Ürünler için SEO üret" : "Generate SEO for products",
+      description: isTurkish ? "Önce 5–10 ürünle güvenli bir deneme yapın." : "Start safely with 5–10 products.",
+      estimate: "2 min",
       done: stepProduct,
       href: "/app/seo-tools?tab=products",
     },
     {
       key: "review",
-      label: "Review results in Generation History",
+      label: isTurkish ? "Sonuçları incele" : "Review results in Generation History",
+      description: isTurkish ? "AI önerilerini yayınlamadan önce kontrol edin." : "Review AI suggestions before publishing.",
+      estimate: "2 min",
       done: stepReview,
       href: "/app/generation-history",
     },
     {
       key: "images",
-      label: "Generate ALT text for images",
+      label: isTurkish ? "Görseller için ALT üret" : "Generate ALT text for images",
+      description: isTurkish ? "Eksik ALT metinlerini erişilebilir hale getirin." : "Improve accessibility for missing ALT text.",
+      estimate: "2 min",
       done: stepImages,
       href: "/app/seo-tools?tab=images",
       proOnly: true,
     },
     {
       key: "blog",
-      label: "Generate SEO for blog articles",
+      label: isTurkish ? "Blog yazıları için SEO üret" : "Generate SEO for blog articles",
+      description: isTurkish ? "Blog içeriklerinin arama görünürlüğünü artırın." : "Improve search visibility for blog content.",
+      estimate: "2 min",
       done: stepBlog,
-      href: "/app/seo-tools?tab=blog",
+      href: "/app/seo-tools?tab=articles",
       proOnly: true,
     },
   ];
-
-  const doneCount = steps.filter((s) => s.done).length;
-  const progress = clamp(Math.round((doneCount / steps.length) * 100), 0, 100);
 
   const planKey = String(billing?.planKey || "").toLowerCase();
 
@@ -188,98 +234,62 @@ export default function Onboarding() {
     planKey.includes("yearly") ||
     planKey.includes("annual");
 
+  const availableSteps = steps.filter((s) => !s.proOnly || isProPlan);
+  const doneCount = availableSteps.filter((s) => s.done).length;
+  const progress = clamp(Math.round((doneCount / availableSteps.length) * 100), 0, 100);
+  const recommendedKey = !isConfigured
+    ? "settings"
+    : !stepProduct && catalogNeedsAttention
+      ? "product"
+      : !stepProduct
+        ? "product"
+        : !stepReview
+          ? "review"
+          : !stepImages && missingAltImages > 0 && isProPlan
+            ? "images"
+            : !stepBlog && isProPlan
+              ? "blog"
+              : null;
+  const nextStep = (recommendedKey ? steps.find((s) => s.key === recommendedKey && !s.done && (!s.proOnly || isProPlan)) : null)
+    || steps.find((s) => !s.done && (!s.proOnly || isProPlan))
+    || null;
+
   const freeUsed = billing?.free?.used || 0;
   const freeLimit = billing?.free?.limit || billing?.free?.monthlyLimit || 0;
   const freeRemaining =
     typeof billing?.free?.remaining === "number"
       ? billing.free.remaining
       : Math.max(0, freeLimit - freeUsed);
+  const catalogProducts = Number(stats?.catalog?.products || 0);
+  const usagePercent = freeLimit ? Math.round((freeUsed / Math.max(1, freeLimit)) * 100) : 0;
+  const setupComplete = progress === 100;
 
   return (
-    <Page title="Get started" fullWidth>
-      <style>{`
-        .gsPage {
-          width: 100%;
-          box-sizing: border-box;
-        }
-
-        .gsGrid {
-          width: 100%;
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 16px;
-          align-items: stretch;
-          box-sizing: border-box;
-        }
-
-        .gsCard {
-          width: 100%;
-          min-width: 0;
-          height: 100%;
-          min-height: 300px;
-          box-sizing: border-box;
-        }
-
-        .gsCard > .Polaris-Card {
-          height: 100%;
-          width: 100%;
-          min-height: 300px;
-          display: flex;
-          flex-direction: column;
-          border-radius: 18px;
-          overflow: hidden;
-        }
-
-        .gsCard .Polaris-ShadowBevel {
-          border-radius: 18px;
-        }
-
-        .gsCardInner {
-          height: 100%;
-          min-height: 300px;
-          box-sizing: border-box;
-          display: flex;
-          flex-direction: column;
-        }
-
-        .gsCardInner > .Polaris-BlockStack {
-          flex: 1;
-        }
-
-        .gsChecklistItem {
-          width: 100%;
-          min-width: 0;
-        }
-
-        .gsChecklistContent {
-          flex: 1;
-          min-width: 0;
-        }
-
-        @media (max-width: 768px) {
-          .gsGrid {
-            grid-template-columns: 1fr;
-          }
-
-          .gsCard,
-          .gsCard > .Polaris-Card,
-          .gsCardInner {
-            min-height: auto;
-          }
-        }
-      `}</style>
-
-      <div className="gsPage">
-        <div className="gsGrid">
+    <Page title={t("getStarted")} fullWidth>
+      <InlineGrid columns={{ xs: 1, md: 2 }} gap="400">
+          <Box gridColumn={{ xs: "span 1", md: "span 2" }}>
+            <Banner
+              tone={progress === 100 ? "success" : "info"}
+              title={setupComplete ? t("setupComplete") : (isTurkish ? "Mağazanızı 5 dakikada hazırlayın" : "Get your store ready in 5 minutes")}
+              action={nextStep ? { content: t("continueSetup"), url: withSearch(nextStep.href) } : { content: isTurkish ? "SEO denetimini aç" : "Open SEO audit", url: withSearch("/app/seo-audit") }}
+            >
+              <BlockStack gap="200">
+                <Text as="p">{nextStep ? `${isTurkish ? "Sıradaki adım" : "Next step"}: ${nextStep.label} · ${nextStep.estimate}` : (isTurkish ? "Tüm temel adımlar tamamlandı. Artık kataloğunuzu ölçekleyebilirsiniz." : "Your core setup is complete. You can now scale across your catalog.")}</Text>
+                <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? "İlk denemede yalnızca 5–10 ürün seçerek sonuçları güvenle kontrol edin." : "For your first run, select only 5–10 products so you can review the output safely."}</Text>
+                {catalogNeedsAttention > 0 ? <Text as="p" variant="bodySm" tone="warning">{isTurkish ? `${catalogNeedsAttention} üründe SEO sorunu bulundu; ilk önerimiz bu ürünlerle başlamanız.` : `${catalogNeedsAttention} products need SEO attention; we recommend starting there.`}</Text> : null}
+                {catalogNeedsAttention === 0 && missingAltImages > 0 ? <Text as="p" variant="bodySm" tone="warning">{isTurkish ? `${missingAltImages} görselde ALT metni eksik.` : `${missingAltImages} images are missing ALT text.`}</Text> : null}
+              </BlockStack>
+            </Banner>
+          </Box>
           <DashboardCard>
             <BlockStack gap="400">
               <InlineStack align="space-between" blockAlign="center">
                 <BlockStack gap="100">
                   <Text as="h2" variant="headingMd">
-                    Onboarding checklist
+                    {t("setupChecklist")}
                   </Text>
                   <Text as="p" variant="bodySm">
-                    {doneCount} / {steps.length} completed
+                    {doneCount} / {availableSteps.length} {isTurkish ? "tamamlandı" : "completed"}
                   </Text>
                 </BlockStack>
 
@@ -290,6 +300,23 @@ export default function Onboarding() {
 
               <ProgressBar progress={progress} />
 
+              <InlineStack align="space-between" blockAlign="center">
+                <Text as="p" variant="bodySm" tone="subdued">
+                  {t("outputLanguage")}: {languageLabels[outputLanguage] || outputLanguage.toUpperCase()}
+                </Text>
+                <Button size="slim" variant="plain" url={withSearch("/app/settings")}>
+                  {isTurkish ? "Ayarları düzenle" : "Edit settings"}
+                </Button>
+              </InlineStack>
+
+              {missingSettings.length > 0 ? (
+                <Banner tone="warning" title={isTurkish ? "Ayarlarınızı tamamlayın" : "Complete your settings"}>
+                  <Text as="p" variant="bodySm">
+                    {isTurkish ? `${missingSettings.join(", ")} alanlarını doldurarak daha ilgili AI önerileri alın.` : `Add ${missingSettings.join(", ")} to get more relevant AI suggestions.`}
+                  </Text>
+                </Banner>
+              ) : null}
+
               <Divider />
 
               <List type="bullet">
@@ -298,30 +325,33 @@ export default function Onboarding() {
 
                   return (
                     <List.Item key={s.key}>
-                      <div className="gsChecklistItem">
+                      <div>
                         <InlineStack
                           align="space-between"
                           blockAlign="center"
                           gap="300"
-                          wrap={false}
+                          wrap
                         >
-                          <div className="gsChecklistContent">
-                            <InlineStack gap="200" blockAlign="center" wrap={false}>
+                          <div>
+                            <InlineStack gap="200" blockAlign="center" wrap>
                               <Badge
                                 tone={
                                   s.done
                                     ? "success"
                                     : locked
                                       ? "critical"
+                                      : nextStep?.key === s.key
+                                        ? "attention"
                                       : "info"
                                 }
                               >
-                                {s.done ? "Done" : locked ? "Pro" : "Todo"}
+                                {s.done ? (isTurkish ? "Tamamlandı" : "Done") : locked ? "Pro" : nextStep?.key === s.key ? (isTurkish ? "Sıradaki" : "Next") : (isTurkish ? "Bekliyor" : "Todo")}
                               </Badge>
 
-                              <Text as="span" variant="bodyMd">
-                                {s.label}
-                              </Text>
+                              <BlockStack gap="050">
+                                <Text as="span" variant="bodyMd">{s.label}</Text>
+                                <Text as="span" variant="bodySm" tone="subdued">{s.description} · {s.estimate}</Text>
+                              </BlockStack>
                             </InlineStack>
                           </div>
 
@@ -331,7 +361,7 @@ export default function Onboarding() {
                             url={withSearch(s.href)}
                             variant={s.done ? "secondary" : "primary"}
                           >
-                            {s.done ? "Open" : locked ? "Upgrade" : "Start"}
+                            {s.done ? (isTurkish ? "Aç" : "Open") : locked ? (isTurkish ? "Yükselt" : "Upgrade") : (isTurkish ? "Başlat" : "Start")}
                           </Button>
                         </InlineStack>
                       </div>
@@ -345,43 +375,30 @@ export default function Onboarding() {
           <DashboardCard>
             <BlockStack gap="400">
               <Text as="h2" variant="headingMd">
-                Quick actions
+                {t("quickActions")}
               </Text>
 
-              <InlineStack gap="300" wrap>
-                <Button
-                  variant="primary"
-                  url={withSearch("/app/seo-tools?tab=products")}
-                >
-                  Generate for products
-                </Button>
+              <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
+                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Ürün SEO'su" : "Product SEO"}</Text><Text as="p" variant="bodySm" tone="subdued">{catalogProducts} {isTurkish ? "ürün tarandı" : "products scanned"}</Text><Button variant="primary" url={withSearch("/app/seo-tools?tab=products")}>{isTurkish ? "Ürünler için üret" : "Generate for products"}</Button></BlockStack></Box>
+                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Görsel ALT" : "Image ALT"}</Text><Text as="p" variant="bodySm" tone="subdued">{missingAltImages} {isTurkish ? "eksik görsel" : "images missing ALT"}</Text><Button disabled={!isProPlan || missingAltImages === 0} url={withSearch("/app/seo-tools?tab=images")}>{isTurkish ? "ALT üret" : "Generate ALT"}</Button></BlockStack></Box>
+                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Blog SEO" : "Blog SEO"}</Text><Text as="p" variant="bodySm" tone="subdued">{stats?.blogJobs || 0} {isTurkish ? "blog üretimi" : "blog jobs"}</Text><Button disabled={!isProPlan} url={withSearch("/app/seo-tools?tab=articles")}>{isTurkish ? "Blog için üret" : "Generate for blog"}</Button></BlockStack></Box>
+                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Üretim geçmişi" : "Generation history"}</Text><Text as="p" variant="bodySm" tone="subdued">{stats?.totalJobs || 0} {isTurkish ? "iş kaydı" : "jobs recorded"}</Text><Button url={withSearch("/app/generation-history")}>{isTurkish ? "Geçmişi görüntüle" : "View history"}</Button></BlockStack></Box>
+              </InlineGrid>
 
-                <Button
-                  disabled={!isProPlan}
-                  url={withSearch("/app/seo-tools?tab=images")}
-                >
-                  Generate ALT for images
-                </Button>
-
-                <Button
-                  disabled={!isProPlan}
-                  url={withSearch("/app/seo-tools?tab=blog")}
-                >
-                  Generate for blog articles
-                </Button>
-
-                <Button url={withSearch("/app/generation-history")}>
-                  View history
-                </Button>
-              </InlineStack>
+              <Banner tone="info" title={isTurkish ? "Güvenli başlangıç" : "Safe first run"}>
+                <BlockStack gap="200">
+                  <Text as="p" variant="bodySm">{isTurkish ? "Önerilen sonuçları önce 5–10 ürünle test edin; yayınlamadan önce Generation History ekranında inceleyin." : "Test recommendations on 5–10 products first, then review them in Generation History before publishing."}</Text>
+                  <Button size="slim" url={withSearch("/app/seo-tools?tab=products")}>{isTurkish ? "İlk ürünleri seç" : "Select first products"}</Button>
+                </BlockStack>
+              </Banner>
 
               {!isProPlan ? (
                 <Text as="p" variant="bodySm" tone="subdued">
-                  Image ALT and Blog generators are Pro features.
+                  {isTurkish ? "Görsel ALT ve Blog üreticileri Pro özellikleridir." : "Image ALT and Blog generators are Pro features."}
                 </Text>
               ) : (
                 <Text as="p" variant="bodySm" tone="subdued">
-                  Your Pro plan is active. Product SEO, Image ALT, and Blog SEO generators are unlocked.
+                  {isTurkish ? "Pro planınız aktif. Ürün SEO, Görsel ALT ve Blog SEO üreticileri kullanılabilir." : "Your Pro plan is active. Product SEO, Image ALT, and Blog SEO generators are unlocked."}
                 </Text>
               )}
             </BlockStack>
@@ -390,41 +407,41 @@ export default function Onboarding() {
           <DashboardCard>
             <BlockStack gap="300">
               <Text as="h2" variant="headingMd">
-                Plan & limits
+                {t("planLimits")}
               </Text>
 
               {!isProPlan ? (
                 <Banner
                   tone="info"
-                  title="Free plan limits"
+                  title={isTurkish ? "Free plan limitleri" : "Free plan limits"}
                   action={{
-                    content: "Upgrade to Pro",
+                    content: isTurkish ? "Pro'ya yükselt" : "Upgrade to Pro",
                     url: withSearch("/app/billing"),
                   }}
                 >
                   <Text as="p" variant="bodyMd">
-                    Product SEO generation is available with a monthly limit.
-                    Image ALT and Blog SEO are Pro features.
+                    {isTurkish ? "Ürün SEO üretimi aylık limit ile kullanılabilir. Görsel ALT ve Blog SEO Pro özellikleridir." : "Product SEO generation is available with a monthly limit. Image ALT and Blog SEO are Pro features."}
                   </Text>
 
                   {freeLimit ? (
-                    <Text as="p" variant="bodyMd">
-                      Monthly product usage: <b>{freeUsed}</b> /{" "}
-                      <b>{freeLimit}</b>{" "}
-                      (remaining: <b>{freeRemaining}</b>)
-                    </Text>
+                    <BlockStack gap="200">
+                      <Text as="p" variant="bodyMd">
+                        {isTurkish ? "Aylık ürün kullanımı" : "Monthly product usage"}: <b>{freeUsed}</b> / <b>{freeLimit}</b> · {isTurkish ? "kalan" : "remaining"}: <b>{freeRemaining}</b> · <b>{usagePercent}%</b>
+                      </Text>
+                      <ProgressBar progress={usagePercent} tone={freeRemaining <= 1 ? "critical" : "highlight"} />
+                      <Text as="p" variant="bodySm" tone={freeRemaining <= 1 ? "critical" : "subdued"}>{freeRemaining <= 1 ? (isTurkish ? "Limitiniz dolmak üzere; devam etmek için Pro'ya yükseltin." : "Your limit is nearly reached; upgrade to Pro to continue.") : (isTurkish ? "Kalan haklar ürün SEO üretimlerinde kullanılabilir." : "Remaining credits can be used for product SEO generation.")}</Text>
+                    </BlockStack>
                   ) : null}
                 </Banner>
               ) : (
-                <Banner tone="success" title="Pro plan active">
+                <Banner tone="success" title={isTurkish ? "Pro plan aktif" : "Pro plan active"}>
                   <BlockStack gap="200">
                     <Text as="p" variant="bodyMd">
-                      Your Pro plan is active. All AI SEO generators are unlocked.
+                      {isTurkish ? "Pro planınız aktif. Tüm AI SEO üreticileri kullanılabilir." : "Your Pro plan is active. All AI SEO generators are unlocked."}
                     </Text>
 
                     <Text as="p" variant="bodyMd">
-                      You can generate SEO titles and descriptions for products, ALT text for product images,
-                      and SEO metadata for blog articles.
+                      {isTurkish ? "Ürün başlık/açıklamaları, ürün görselleri için ALT metni ve blog SEO metadata üretebilirsiniz." : "You can generate SEO titles and descriptions for products, ALT text for product images, and SEO metadata for blog articles."}
                     </Text>
 
                     <Text as="p" variant="bodySm" tone="subdued">
@@ -439,29 +456,29 @@ export default function Onboarding() {
           <DashboardCard>
             <BlockStack gap="300">
               <Text as="h2" variant="headingMd">
-                Activity
+                {t("activity")}
               </Text>
 
               <Text as="p" variant="bodyMd">
-                Product jobs: <b>{stats?.productJobs || 0}</b>
+                {isTurkish ? "Ürün işlemleri" : "Product jobs"}: <b>{stats?.productJobs || 0}</b>
               </Text>
 
               <Text as="p" variant="bodyMd">
-                Image jobs: <b>{stats?.imageJobs || 0}</b>
+                {isTurkish ? "Görsel işlemleri" : "Image jobs"}: <b>{stats?.imageJobs || 0}</b>
               </Text>
 
               <Text as="p" variant="bodyMd">
-                Blog jobs: <b>{stats?.blogJobs || 0}</b>
+                {isTurkish ? "Blog işlemleri" : "Blog jobs"}: <b>{stats?.blogJobs || 0}</b>
               </Text>
 
               <Text as="p" variant="bodyMd">
-                Total jobs: <b>{stats?.totalJobs || 0}</b>
+                {isTurkish ? "Toplam işlem" : "Total jobs"}: <b>{stats?.totalJobs || 0}</b>
               </Text>
 
               <Divider />
 
               <Text as="p" variant="bodySm" tone="subdued">
-                Tip: Start with 5–10 products, review the results, then scale up.
+                {isTurkish ? "İpucu: 5–10 ürünle başlayın, sonuçları inceleyin ve sonra ölçeği artırın." : "Tip: Start with 5–10 products, review the results, then scale up."}
               </Text>
             </BlockStack>
           </DashboardCard>
@@ -469,18 +486,14 @@ export default function Onboarding() {
           <DashboardCard>
             <BlockStack gap="300">
               <Text as="h2" variant="headingMd">
-                Best practices
+                {t("bestPractices")}
               </Text>
 
               <List type="bullet">
-                <List.Item>Keep titles under ~60 characters.</List.Item>
-                <List.Item>Use one clear keyword, avoid stuffing.</List.Item>
-                <List.Item>
-                  Write descriptions that match the product and audience.
-                </List.Item>
-                <List.Item>
-                  ALT text: describe what you see + product context.
-                </List.Item>
+                <List.Item>{isTurkish ? "Başlıkları yaklaşık 60 karakterin altında tutun." : "Keep titles under ~60 characters."}</List.Item>
+                <List.Item>{isTurkish ? "Tek ve net bir anahtar kelime kullanın; anahtar kelime doldurmaktan kaçının." : "Use one clear keyword, avoid stuffing."}</List.Item>
+                <List.Item>{isTurkish ? "Açıklamaları ürün ve hedef kitleyle uyumlu yazın." : "Write descriptions that match the product and audience."}</List.Item>
+                <List.Item>{isTurkish ? "ALT metni: gördüğünüzü ve ürün bağlamını açıklayın." : "ALT text: describe what you see + product context."}</List.Item>
               </List>
             </BlockStack>
           </DashboardCard>
@@ -488,29 +501,48 @@ export default function Onboarding() {
           <DashboardCard>
             <BlockStack gap="300">
               <Text as="h2" variant="headingMd">
-                Shortcuts
+                {t("shortcuts")}
               </Text>
 
               <InlineStack gap="200" wrap>
-                <Button url={withSearch("/app/seo-tools")}>SEO Tools</Button>
+                <Button url={withSearch("/app/seo-tools")}>{isTurkish ? "SEO araçları" : "SEO Tools"}</Button>
                 <Button url={withSearch("/app/generation-history")}>
-                  Generation History
+                  {isTurkish ? "Üretim geçmişi" : "Generation History"}
                 </Button>
-                <Button url={withSearch("/app/settings")}>Settings</Button>
-                <Button url={withSearch("/app/billing")}>Billing</Button>
+                <Button url={withSearch("/app/settings")}>{isTurkish ? "Ayarlar" : "Settings"}</Button>
+                <Button url={withSearch("/app/billing")}>{isTurkish ? "Faturalandırma" : "Billing"}</Button>
               </InlineStack>
 
               {!isConfigured ? (
                 <Text as="p" variant="bodySm" tone="subdued">
-                  Complete Settings to get the best results.
+                  {isTurkish ? "En iyi sonuçlar için ayarları tamamlayın." : "Complete Settings to get the best results."}
                 </Text>
               ) : null}
             </BlockStack>
           </DashboardCard>
-        </div>
-      </div>
+      </InlineGrid>
     </Page>
   );
 }
 
 export const headers = (headersArgs) => boundary.headers(headersArgs);
+
+export function ErrorBoundary() {
+  const err = useRouteError();
+  const message = isRouteErrorResponse(err)
+    ? (err.data || err.statusText)
+    : err instanceof Error
+      ? err.message
+      : String(err);
+  return (
+    <Page fullWidth title="Get started">
+      <ErrorState
+        locale="en"
+        title="Unable to open Get started"
+        message={message}
+        retryAction={{ content: "Try again", onAction: () => window.location.reload() }}
+        helpAction={{ content: "Open dashboard", url: "/app" }}
+      />
+    </Page>
+  );
+}

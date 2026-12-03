@@ -29,7 +29,7 @@ export default function Index() {
   const [shop, setShop] = useState("");
 
   return (
-    <Page title="AI SEO Assistant">
+    <Page fullWidth title="AI SEO Assistant">
       <Layout>
         <Layout.Section>
           <Card>

@@ -1,19 +1,46 @@
 import { reactRouter } from "@react-router/dev/vite";
 import { defineConfig } from "vite";
-import tsconfigPaths from "vite-tsconfig-paths";
 
-// Related: https://github.com/remix-run/remix/issues/2835#issuecomment-1144102176
-// Replace the HOST env var with SHOPIFY_APP_URL so that it doesn't break the Vite server.
-if (
-  process.env.HOST &&
-  (!process.env.SHOPIFY_APP_URL ||
-    process.env.SHOPIFY_APP_URL === process.env.HOST)
-) {
-  process.env.SHOPIFY_APP_URL = process.env.HOST;
-  delete process.env.HOST;
+function hostnameFrom(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  try {
+    return new URL(raw.includes("://") ? raw : `https://${raw}`).hostname;
+  } catch {
+    return "";
+  }
 }
 
-const host = new URL(process.env.SHOPIFY_APP_URL || "http://localhost").hostname;
+function urlFrom(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  try {
+    return new URL(raw.includes("://") ? raw : `https://${raw}`).origin;
+  } catch {
+    return "";
+  }
+}
+
+// Shopify CLI exposes the exact tunnel hostname through HOST while starting
+// Vite. Capture it before deleting HOST (Vite otherwise treats HOST as its
+// bind address). Keep the allowlist exact instead of opening every Cloudflare
+// tunnel hostname.
+const cliAppUrl = urlFrom(process.env.HOST);
+const cliHost = hostnameFrom(cliAppUrl);
+delete process.env.HOST;
+
+const tunnelHost = cliHost && !["localhost", "127.0.0.1", "0.0.0.0"].includes(cliHost)
+  ? cliHost
+  : "";
+if (tunnelHost && cliAppUrl) {
+  // The authentication bounce page and OAuth callbacks must return to the
+  // active development tunnel, not the production URL stored in .env.
+  process.env.SHOPIFY_APP_URL = cliAppUrl;
+}
+
+const configuredHost = hostnameFrom(process.env.SHOPIFY_APP_URL) || "localhost";
+const host = tunnelHost || configuredHost;
+const allowedHosts = [...new Set([configuredHost, tunnelHost].filter(Boolean))];
 
 let hmrConfig;
 if (host === "localhost") {
@@ -34,7 +61,7 @@ if (host === "localhost") {
 
 export default defineConfig({
   server: {
-    allowedHosts: [host],
+    allowedHosts,
     cors: { preflightContinue: true },
     port: Number(process.env.PORT || 3000),
     hmr: hmrConfig,
@@ -45,6 +72,7 @@ export default defineConfig({
   // kopyası bundle edildiğinde (özellikle SSR + optimizeDeps) ortaya çıkar.
   // Tek React kopyasını zorlamak için dedupe + SSR noExternal + optimizeDeps ekliyoruz.
   resolve: {
+    tsconfigPaths: true,
     dedupe: [
       "react",
       "react-dom",
@@ -69,7 +97,7 @@ export default defineConfig({
   },
 
   // reactRouter() bazı sürümlerde tek plugin döndürür; spread kullanmak patlatabilir.
-  plugins: [reactRouter(), tsconfigPaths()],
+  plugins: [reactRouter()],
 
   build: {
     assetsInlineLimit: 0,
