@@ -9,10 +9,12 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import { createTranslator } from "../i18n.js";
 import { defaultOutputLanguage } from "../output-language.js";
+import { AutomationCard } from "../components/automation-card.jsx";
 import {
   Page,
   Layout,
   Card,
+  Box,
   FormLayout,
   TextField,
   Select,
@@ -102,15 +104,35 @@ async function setSettingsMetafield(admin, shopId, settingsObj) {
 
 /** ----------------------- Remix/Router loaders ----------------------- **/
 export const loader = async ({ request }) => {
-  const { admin } = await authenticate.admin(request);
-  const { settings } = await getSettingsFromMetafield(admin);
-  return { settings: settings || null, locale: new URL(request.url).searchParams.get("locale") || "en" };
+  const { admin, session } = await authenticate.admin(request);
+  const { getBillingContext } = await import("../billing.gating.server.js");
+  const { getAutomationSetting, getAutomationStats } = await import("../automation.server.js");
+  const [{ settings }, billing, automationRow, stats] = await Promise.all([
+    getSettingsFromMetafield(admin),
+    getBillingContext({ shop: session.shop, admin }),
+    getAutomationSetting(session.shop),
+    getAutomationStats(session.shop),
+  ]);
+  const automation = automationRow
+    ? { mode: automationRow.mode, includeAlt: automationRow.includeAlt, lastRunAt: automationRow.lastRunAt, lastError: automationRow.lastError, stats }
+    : { mode: "off", includeAlt: true, stats };
+  return { settings: settings || null, locale: new URL(request.url).searchParams.get("locale") || "en", isPro: Boolean(billing.isPro), automation };
 };
 
 export const action = async ({ request }) => {
-  const { admin } = await authenticate.admin(request);
+  const { admin, session } = await authenticate.admin(request);
   const form = await request.formData();
   const intent = String(form.get("intent") || "");
+
+  if (intent === "save_automation") {
+    const { getBillingContext } = await import("../billing.gating.server.js");
+    const { saveAutomationSetting } = await import("../automation.server.js");
+    const mode = String(form.get("mode") || "off");
+    const billing = await getBillingContext({ shop: session.shop, admin });
+    if (mode !== "off" && !billing.isPro) return { ok: false, intent, error: "Automatic mode requires the Pro plan." };
+    await saveAutomationSetting(session.shop, { mode, includeAlt: String(form.get("includeAlt")) === "true" });
+    return { ok: true, intent };
+  }
 
   if (intent !== "save_settings") {
     return { ok: false, error: "Unknown intent" };
@@ -136,7 +158,7 @@ export const action = async ({ request }) => {
 };
 
 export default function Settings() {
-  const { settings, locale } = useLoaderData();
+  const { settings, locale, isPro, automation } = useLoaderData();
   const t = createTranslator(locale);
   const isTurkish = String(locale || "en").toLowerCase().startsWith("tr");
   const fetcher = useFetcher();
@@ -232,6 +254,9 @@ export default function Settings() {
     <Page title={t("settings")} fullWidth>
       <Layout>
         <Layout.Section>
+          <Box paddingBlockEnd="400">
+            <AutomationCard automation={automation} isPro={isPro} isTurkish={isTurkish} />
+          </Box>
           <Card>
             <BlockStack gap="400">
               {saved && (

@@ -14,21 +14,21 @@ datasource db {
 }
 
 model Session {
-  id            String    @id
-  shop          String
-  state         String
-  isOnline      Boolean   @default(false)
-  scope         String?
-  expires       DateTime?
-  accessToken   String
-  userId        BigInt?
-  firstName     String?
-  lastName      String?
-  email         String?
-  accountOwner  Boolean   @default(false)
-  locale        String?
-  collaborator  Boolean?  @default(false)
-  emailVerified Boolean?  @default(false)
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
   refreshToken        String?
   refreshTokenExpires DateTime?
 
@@ -36,15 +36,15 @@ model Session {
 }
 
 model SeoJob {
-  id            String   @id
-  shop          String
-  createdAt     DateTime @default(now())
-  startedAt     DateTime?
-  finishedAt    DateTime?
-  status        String   @default("queued") // queued | running | success | failed
-  total         Int      @default(0)
-  okCount       Int      @default(0)
-  failedCount   Int      @default(0)
+  id          String    @id
+  shop        String
+  createdAt   DateTime  @default(now())
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  status      String    @default("queued") // queued | running | success | failed
+  total       Int       @default(0)
+  okCount     Int       @default(0)
+  failedCount Int       @default(0)
 
   // Job type
   // - PRODUCT_SEO: product meta title/description
@@ -59,9 +59,9 @@ model SeoJob {
   lastError    String?
 
   // Phase B
-  phase              String   @default("generating") // generating | generated | publishing | published
-  publishOkCount     Int      @default(0)
-  publishFailedCount Int      @default(0)
+  phase              String    @default("generating") // generating | generated | publishing | published
+  publishOkCount     Int       @default(0)
+  publishFailedCount Int       @default(0)
   publishStartedAt   DateTime?
   publishFinishedAt  DateTime?
 
@@ -69,19 +69,19 @@ model SeoJob {
   lockOwner     String?
   lockExpiresAt DateTime?
 
-  items SeoJobItem[]
+  items         SeoJobItem[]
   // Free plan usage reservation
-  usageReserved Boolean @default(false)
-  usageCount    Int     @default(0)
+  usageReserved Boolean      @default(false)
+  usageCount    Int          @default(0)
 
   // Telemetry
-  totalAttempts     Int @default(0)
-  totalRetryWaitMs  Int @default(0)
+  totalAttempts    Int     @default(0)
+  totalRetryWaitMs Int     @default(0)
   aiModel          String?
   promptVersion    String?
-  inputTokens      Int @default(0)
-  outputTokens     Int @default(0)
-  visionInputCount Int @default(0)
+  inputTokens      Int     @default(0)
+  outputTokens     Int     @default(0)
+  visionInputCount Int     @default(0)
 
   // Heartbeat (worker liveness)
   // Updated periodically while a job is being processed so we can detect stuck jobs reliably.
@@ -96,7 +96,7 @@ model SeoJobItem {
   // Generic target
   // PRODUCT: targetId == productId
   // IMAGE:   targetId == mediaId
-  targetType String @default("PRODUCT")
+  targetType String  @default("PRODUCT")
   targetId   String?
 
   // Parent product context (required for PRODUCT items, optional for IMAGE items but we set it)
@@ -104,8 +104,8 @@ model SeoJobItem {
   productTitle String?
 
   // Image context (for IMAGE items)
-  mediaId   String?
-  imageUrl  String?
+  mediaId  String?
+  imageUrl String?
 
   status         String  @default("queued") // queued | running | success | failed
   seoTitle       String?
@@ -116,37 +116,37 @@ model SeoJobItem {
   finishedAt DateTime?
 
   // ✅ EKLE (Publish ayrı takip)
-  publishStatus String   @default("queued") // queued | running | success | failed
-  publishError  String?
-  publishedAt   DateTime?
-
-  @@index([jobId])
-  @@unique([jobId, targetType, targetId])
+  publishStatus      String    @default("queued") // queued | running | success | failed
+  publishError       String?
+  publishedAt        DateTime?
   // Telemetry
-  genAttempts        Int @default(0)
-  genRetryWaitMs     Int @default(0)
-  publishAttempts    Int @default(0)
-  publishRetryWaitMs Int @default(0)
+  genAttempts        Int       @default(0)
+  genRetryWaitMs     Int       @default(0)
+  publishAttempts    Int       @default(0)
+  publishRetryWaitMs Int       @default(0)
 
   // Publish rollback snapshot
   previousSeoTitle       String?
   previousSeoDescription String?
   previousAltText        String?
-  restorePrevious        Boolean  @default(false)
-  rollbackStatus         String   @default("idle") // idle | queued | running | success | failed
+  restorePrevious        Boolean   @default(false)
+  rollbackStatus         String    @default("idle") // idle | queued | running | success | failed
   rollbackError          String?
   rolledBackAt           DateTime?
+
+  @@unique([jobId, targetType, targetId])
+  @@index([jobId])
 }
 
 // --- Mock Billing (dev/private apps) ---
 // Shopify Billing API cannot be used unless the app has public distribution.
 // This table lets us simulate an active subscription during development.
 model BillingSubscription {
-  shop       String   @id
-  plan       String
-  status     String   @default("active") // active | cancelled
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  shop        String    @id
+  plan        String
+  status      String    @default("active") // active | cancelled
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
   cancelledAt DateTime?
 }
 
@@ -165,14 +165,14 @@ model FreePlanUsageMonthly {
 }
 
 model SeoAuditSnapshot {
-  id          String   @id
-  shop        String
-  createdAt   DateTime @default(now())
+  id           String   @id
+  shop         String
+  createdAt    DateTime @default(now())
   averageScore Int
-  products    Int
-  healthy     Int
-  needsWork   Int
-  critical    Int
+  products     Int
+  healthy      Int
+  needsWork    Int
+  critical     Int
 
   @@index([shop, createdAt])
 }
@@ -190,4 +190,18 @@ model AppNotification {
 
   @@unique([shop, sourceKey])
   @@index([shop, createdAt])
+}
+
+// --- Automatic mode (Pro) ---
+// One row per shop that has configured automatic mode. The worker sweeps shops whose mode is not "off"
+// and fills in missing SEO metadata / ALT text for products changed since lastSweepAt.
+model AutomationSetting {
+  shop        String    @id
+  mode        String    @default("off") // off | draft | publish
+  includeAlt  Boolean   @default(true)
+  lastSweepAt DateTime?
+  lastRunAt   DateTime?
+  lastError   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 }

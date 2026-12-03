@@ -7,6 +7,7 @@ import { unauthenticated } from "../shopify.server.js";
 import { reserveIfFreePlan } from "../billing.gating.server.js";
 import { initSentry, captureException } from "../utils/sentry.server.js";
 import { isLanguageMismatch, truncateAtWord, truncateDescription, buildProductContextLines, redactRedisUrl } from "../seo-text.js";
+import { queueAutoPublishIfNeeded, runAutomationSweep } from "../automation.server.js";
 
 const QUEUE_NAME = "seo-jobs";
 
@@ -1665,6 +1666,14 @@ async function processGenerate(job) {
     where: { id: job.id },
     data: { status: "success", finishedAt: new Date(), phase: "generated" },
   });
+
+  // Automatic mode in "publish" setting: apply the generated values without waiting for review.
+  try {
+    await queueAutoPublishIfNeeded(job);
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error("[worker] auto-publish queue failed:", job.id, e?.message || e);
+  }
 }
 
 /** ---- PUBLISH ---- */
@@ -2205,7 +2214,31 @@ export function startSeoWorker() {
     });
   }, intervalMs);
 
-  worker.on("closed", () => clearInterval(timer));
+  // Automatic mode sweep. A Redis lock keeps it to one run at a time even with several workers.
+  const sweepMinutes = Math.max(5, Number(process.env.AUTO_SWEEP_MINUTES || 15));
+  const runSweep = async () => {
+    const lockKey = "ai-seo:automation-sweep-lock";
+    const owner = `worker-${process.pid}-${Date.now()}`;
+    const got = await redis.set(lockKey, owner, "PX", sweepMinutes * 60_000, "NX");
+    if (got !== "OK") return;
+    try {
+      await runAutomationSweep();
+    } finally {
+      if ((await redis.get(lockKey)) === owner) await redis.del(lockKey);
+    }
+  };
+  const sweepTimer = setInterval(() => {
+    runSweep().catch((e) => {
+      // eslint-disable-next-line no-console
+      console.error("[worker] automation sweep error:", e?.message || e);
+      captureException(e, { where: "automation.sweep" });
+    });
+  }, sweepMinutes * 60_000);
+
+  worker.on("closed", () => {
+    clearInterval(timer);
+    clearInterval(sweepTimer);
+  });
 
   worker.on("failed", (bullJob, err) => {
     // eslint-disable-next-line no-console

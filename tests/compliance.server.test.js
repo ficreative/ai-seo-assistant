@@ -17,11 +17,12 @@ function fakeDb() {
     seoJob: model("seoJob"),
     seoAuditSnapshot: model("seoAuditSnapshot"),
     appNotification: model("appNotification"),
+    automationSetting: { ...model("automationSetting"), updateMany(args) { calls.push({ name: "automationSetting.updateMany", args }); return args; } },
     freePlanUsageMonthly: model("freePlanUsageMonthly"),
     billingSubscription: model("billingSubscription"),
     session: model("session"),
     async $transaction(operations) {
-      assert.equal(operations.length, 6);
+      assert.ok(operations.length >= 2);
       return operations;
     },
   };
@@ -33,7 +34,7 @@ test("deleteShopData deletes every shop-owned database record in one transaction
 
   assert.deepEqual(
     db.calls.map(({ name }) => name),
-    ["seoJob", "seoAuditSnapshot", "appNotification", "freePlanUsageMonthly", "billingSubscription", "session"],
+    ["seoJob", "seoAuditSnapshot", "appNotification", "automationSetting", "freePlanUsageMonthly", "billingSubscription", "session"],
   );
   for (const call of db.calls) {
     assert.deepEqual(call.args, { where: { shop: "example.myshopify.com" } });
@@ -49,5 +50,8 @@ test("deleteShopData rejects an empty shop domain", async () => {
 test("deleteShopSessions only removes sessions so the free-usage counter survives a reinstall", async () => {
   const db = fakeDb();
   await deleteShopSessions(db, "example.myshopify.com");
-  assert.deepEqual(db.calls, [{ name: "session", args: { where: { shop: "example.myshopify.com" } } }]);
+  assert.deepEqual(db.calls, [
+    { name: "session", args: { where: { shop: "example.myshopify.com" } } },
+    { name: "automationSetting.updateMany", args: { where: { shop: "example.myshopify.com" }, data: { mode: "off" } } },
+  ]);
 });

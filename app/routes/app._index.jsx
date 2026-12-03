@@ -13,6 +13,7 @@ import { createGenerateJob } from "../jobs.server.js";
 import { enqueueSeoJob } from "../queue.server.js";
 import { adminLocaleFromRequest, resolveOutputLanguage } from "../output-language.js";
 import { selectQuickWinProducts } from "../quick-win.js";
+import { getAutomationSetting, getAutomationStats } from "../automation.server.js";
 
 function formatDate(value) {
   try { return new Date(value).toLocaleString(); } catch { return ""; }
@@ -96,11 +97,18 @@ export const loader = async ({ request }) => {
   }
   const notifications = await prisma.appNotification.findMany({ where: { shop: session.shop }, orderBy: { createdAt: "desc" }, take: 8 });
 
+  const [billingContext, automationRow, automationStats] = await Promise.all([
+    getBillingContext({ shop: session.shop, admin }),
+    getAutomationSetting(session.shop),
+    getAutomationStats(session.shop),
+  ]);
+  const automation = { isPro: Boolean(billingContext.isPro), mode: automationRow?.mode || "off", ...automationStats };
+
   // First-run quick win: only for shops that have never generated anything.
   let quickWin = null;
   // `?preview=quickwin` lets us check the card on a store that already has history.
   if (!recentJobs.length || url.searchParams.get("preview") === "quickwin") {
-    const billing = await getBillingContext({ shop: session.shop, admin });
+    const billing = billingContext;
     const remaining = billing.isPro ? 3 : Number(billing.free?.remaining ?? 0);
     const picks = selectQuickWinProducts(audit.rows, Math.min(3, remaining));
     if (picks.length) quickWin = { products: picks, isPro: billing.isPro, freeLimit: billing.free?.monthlyLimit ?? billing.free?.limit ?? 10 };
@@ -108,6 +116,7 @@ export const loader = async ({ request }) => {
 
   return {
     quickWin,
+    automation,
     audit,
     auditLimited: Boolean(productJson?.data?.products?.pageInfo?.hasNextPage),
     scannedAt: new Date().toISOString(),
@@ -188,7 +197,7 @@ export const action = async ({ request }) => {
 };
 
 export default function AppIndex() {
-  const { audit, auditLimited, scannedAt, recentJobs, locale, range, snapshots, notifications, dashboardCards, quickWin } = useLoaderData();
+  const { audit, auditLimited, scannedAt, recentJobs, locale, range, snapshots, notifications, dashboardCards, quickWin, automation } = useLoaderData();
   const notificationFetcher = useFetcher();
   const preferencesFetcher = useFetcher();
   const revalidator = useRevalidator();
@@ -241,6 +250,19 @@ export default function AppIndex() {
     <Page fullWidth title={t("appName")} subtitle={isTurkish ? "Katalog sağlığınız ve son optimizasyon işlemleriniz." : "Your catalog health and recent optimization activity."} primaryAction={{ content: isTurkish ? "SEO denetimini aç" : "Open SEO Audit", url: "/app/seo-audit" }} secondaryActions={[{ content: isTurkish ? "Kartları özelleştir" : "Customize cards", onAction: () => setPreferencesOpen(true) }]}>
       <BlockStack gap="400">
         {quickWin ? <QuickWinCard quickWin={quickWin} isTurkish={isTurkish} /> : null}
+        {!quickWin && automation ? (
+          <Banner
+            tone={automation.mode !== "off" ? "success" : "info"}
+            title={automation.mode !== "off"
+              ? (isTurkish ? "Otomatik mod açık" : "Automatic mode is on")
+              : (isTurkish ? "Yeni ürünleri otomatik optimize edin" : "Optimize new products automatically")}
+            action={{ content: automation.mode !== "off" ? (isTurkish ? "Ayarları aç" : "Open settings") : automation.isPro ? (isTurkish ? "Otomatik modu aç" : "Turn on automatic mode") : (isTurkish ? "Pro'yu incele" : "See Pro"), url: contextHref(automation.isPro || automation.mode !== "off" ? "/app/settings" : "/app/billing") }}
+          >
+            {automation.mode !== "off"
+              ? (isTurkish ? `Son 30 günde ${automation.generated} öğe otomatik hazırlandı, ${automation.published} tanesi yayınlandı.` : `In the last 30 days ${automation.generated} items were prepared automatically and ${automation.published} were published.`)
+              : (isTurkish ? "Yeni eklenen veya güncellenen ürünlerde eksik meta etiketler ve ALT metinleri arka planda hazırlansın. Mevcut metinlerinize dokunulmaz." : "Missing meta tags and ALT text on new or updated products are prepared in the background. Your existing text is never changed.")}
+          </Banner>
+        ) : null}
         <Banner tone="info" action={{ content: isTurkish ? "Yenile" : "Refresh", onAction: () => revalidator.revalidate(), loading: revalidator.state !== "idle" }}>
           {auditLimited ? (isTurkish ? "Panel sağlığı en son güncellenen 100 ürüne göre hesaplanır. " : "Dashboard health is based on the 100 most recently updated products. ") : ""}
           {isTurkish ? `Son tarama: ${formatDate(scannedAt)} · ${summary.products} ürün kontrol edildi.` : `Last scan: ${formatDate(scannedAt)} · ${summary.products} products checked.`}
