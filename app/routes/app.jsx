@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Outlet, useLoaderData, useRouteError, isRouteErrorResponse } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider as ShopifyAppProvider } from "@shopify/shopify-app-react-router/react";
-import { NavMenu } from "@shopify/app-bridge-react";
 import { Page, Banner, Text, BlockStack, Box, Button, InlineStack } from "@shopify/polaris";
 
 import { authenticate } from "../shopify.server";
@@ -72,16 +71,17 @@ export default function App() {
   }, [shop, host, embedded, locale]);
   return (
     <ShopifyAppProvider apiKey={apiKey} embedded={true}>
-      <NavMenu>
-        <a href={`/app${navQuery}`} rel="home">{isTurkish ? "Ana sayfa" : "Home"}</a>
-        <a href={`/app/onboarding${navQuery}`}>{t("getStarted")}</a>
-        <a href={`/app/seo-tools${navQuery}`}>{t("seoTools")}</a>
-        <a href={`/app/seo-audit${navQuery}`}>{t("seoAudit")}</a>
-        <a href={`/app/generation-history${navQuery}`}>{t("generationHistory")}</a>
-        <a href={`/app/billing${navQuery}`}>{t("billing")}</a>
-        <a href={`/app/settings${navQuery}`}>{t("settings")}</a>
-        <a href={`/app/support${navQuery}`}>{t("support")}</a>
-      </NavMenu>
+      {/* App Bridge app nav (replaces the deprecated NavMenu / static navigation). */}
+      <s-app-nav>
+        <s-link href={`/app${navQuery}`} rel="home">{isTurkish ? "Ana sayfa" : "Home"}</s-link>
+        <s-link href={`/app/onboarding${navQuery}`}>{t("getStarted")}</s-link>
+        <s-link href={`/app/seo-tools${navQuery}`}>{t("seoTools")}</s-link>
+        <s-link href={`/app/seo-audit${navQuery}`}>{t("seoAudit")}</s-link>
+        <s-link href={`/app/generation-history${navQuery}`}>{t("generationHistory")}</s-link>
+        <s-link href={`/app/billing${navQuery}`}>{t("billing")}</s-link>
+        <s-link href={`/app/settings${navQuery}`}>{t("settings")}</s-link>
+        <s-link href={`/app/support${navQuery}`}>{t("support")}</s-link>
+      </s-app-nav>
 
       {!billing?.isPro && !planBannerDismissed ? (
         <Box padding="300">
