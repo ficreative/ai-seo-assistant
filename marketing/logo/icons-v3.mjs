@@ -9,9 +9,9 @@ const wrap = (body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120
 export const icons = {
   // H: rising ranking — three bars climbing to an arrow, with a spark.
   "h-rising-rank": wrap(`
-    <rect x="250" y="700" width="170" height="240" rx="40" fill="${WHITE}" opacity=".55"/>
-    <rect x="515" y="560" width="170" height="380" rx="40" fill="${WHITE}" opacity=".8"/>
-    <rect x="780" y="400" width="170" height="540" rx="40" fill="${WHITE}"/>
+    <rect x="250" y="760" width="170" height="180" rx="40" fill="${WHITE}" opacity=".55"/>
+    <rect x="515" y="620" width="170" height="320" rx="40" fill="${WHITE}" opacity=".8"/>
+    <rect x="780" y="490" width="170" height="450" rx="40" fill="${WHITE}"/>
     <path d="M250 560 L520 380 L640 470 L900 270" fill="none" stroke="${MINT}" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
     <path d="M760 250 H920 V410" fill="none" stroke="${MINT}" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
     ${spark(330, 300, 80, MINT)}`),
