@@ -7,7 +7,7 @@ import { Banner, BlockStack, Button, Card, Collapsible, InlineStack, Layout, Pag
 const FAQS = [
   { category: "seo-tools", question: "How do I generate SEO metadata?", answer: "Open SEO Tools, select products, images, or blog articles, then choose the generation action for that resource." },
   { category: "seo-tools", question: "Why is a generation button disabled?", answer: "The selected resource type may not support that field, or your Free plan limit may be exhausted. Review the selection and Billing status." },
-  { category: "billing", question: "How does the Free plan limit work?", answer: "Free plan usage resets monthly. Billing shows used, remaining, and the next reset period for the current store." },
+  { category: "billing", question: "How does the Free plan limit work?", answer: "The Free plan includes 10 AI generations per month. Each product SEO generation or image ALT text uses one. Usage resets monthly, and Billing shows used, remaining, and the current period." },
   { category: "history", question: "Where can I review a generation?", answer: "Open Generation History and choose View on a job. The detail view includes progress, results, errors, and publish actions." },
   { category: "privacy", question: "How is my store data handled?", answer: "Review the in-app Privacy page for the data categories, processing purpose, retention, and deletion request route." },
 ];
