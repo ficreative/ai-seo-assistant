@@ -34,7 +34,8 @@
     "start": "HOST=0.0.0.0 PORT=${PORT:-8080} react-router-serve ./build/server/index.js",
     "start:cloudrun": "npm run start:cloudrun:web",
     "start:cloudrun:web": "npm run start",
-    "start:cloudrun:worker": "npm run worker"
+    "start:cloudrun:worker": "npm run worker",
+    "listing:screenshots": "node marketing/listing-screenshots/capture.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.19.0",
