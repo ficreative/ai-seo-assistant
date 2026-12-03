@@ -3,7 +3,7 @@
 function sanitizeLanguage(input) {
   const raw = String(input || "").trim().toLowerCase();
   const m = raw.match(/^[a-z]{2}/);
-  return m ? m[0] : "tr";
+  return m ? m[0] : "en";
 }
 
 import prisma from "./db.server.js";

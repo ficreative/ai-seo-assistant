@@ -1,6 +1,7 @@
 # ---------- Builder ----------
 FROM node:22-slim AS builder
 WORKDIR /app
+RUN apt-get update -y && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 
 COPY package*.json ./
 RUN npm ci
@@ -16,6 +17,8 @@ RUN npm run build
 # ---------- Runtime ----------
 FROM node:22-slim
 WORKDIR /app
+# Prisma needs OpenSSL to pick the correct query engine.
+RUN apt-get update -y && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 ENV PORT=8080
 EXPOSE 8080

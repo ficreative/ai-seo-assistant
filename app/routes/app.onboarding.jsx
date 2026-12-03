@@ -21,6 +21,7 @@ import { authenticate } from "../shopify.server";
 import { getBillingContext } from "../billing.gating.server.js";
 import { createTranslator, localeFromSearch } from "../i18n.js";
 import { auditCatalog } from "../seo-audit.js";
+import { resolveOutputLanguage } from "../output-language.js";
 import { ErrorState } from "../components/route-feedback.jsx";
 
 const SETTINGS_NAMESPACE = "ai_seo_assistant";
@@ -170,7 +171,7 @@ export default function Onboarding() {
     !settings?.language ? "Output language" : null,
   ].filter(Boolean);
   const isConfigured = missingSettings.length === 0;
-  const outputLanguage = String(settings?.language || "tr").slice(0, 2).toLowerCase();
+  const outputLanguage = resolveOutputLanguage({ settings, adminLocale: new URLSearchParams(location.search).get("locale") });
 
   const stepSettings = Boolean(isConfigured);
   const stepProduct = (stats?.productJobs || 0) > 0;

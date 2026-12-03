@@ -6,6 +6,7 @@ import { auditCatalog } from "../seo-audit.js";
 import { createAltTextJob, createGenerateJob } from "../jobs.server.js";
 import { enqueueSeoJob } from "../queue.server.js";
 import { getBillingContext, reserveIfFreePlan } from "../billing.gating.server.js";
+import { adminLocaleFromRequest, resolveOutputLanguage } from "../output-language.js";
 import { EmptyState } from "../components/route-feedback.jsx";
 
 function parseIds(value) {
@@ -99,7 +100,7 @@ export async function action({ request }) {
   const products = await fetchSelectedProducts(admin, ids);
   if (!products.length) return { ok: false, error: "The selected products could not be loaded." };
   const settings = await getStoredSettings(admin);
-  const language = String(settings?.language || "tr").slice(0, 2).toLowerCase();
+  const language = resolveOutputLanguage({ settings, adminLocale: adminLocaleFromRequest(request) });
 
   if (intent === "generate_product_seo") {
     if (!billing.isPro) {

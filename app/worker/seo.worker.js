@@ -6,6 +6,7 @@ import prisma from "../db.server.js";
 import { unauthenticated } from "../shopify.server.js";
 import { reserveIfFreePlan } from "../billing.gating.server.js";
 import { initSentry, captureException } from "../utils/sentry.server.js";
+import { isLanguageMismatch, truncateAtWord, buildProductContextLines } from "../seo-text.js";
 
 const QUEUE_NAME = "seo-jobs";
 
@@ -93,7 +94,7 @@ function stripHtml(html) {
 function sanitizeLanguage(input) {
   const raw = String(input || "").trim().toLowerCase();
   const m = raw.match(/^[a-z]{2}/);
-  return m ? m[0] : "tr";
+  return m ? m[0] : "en";
 }
 
 function languageName(code) {
@@ -119,45 +120,6 @@ function outputLanguageGuard(languageCode) {
     `Do NOT mix languages. If the input content is another language, still output in ${name}. ` +
     `If you cannot comply, return an empty string.`
   );
-}
-
-function hasTurkishChars(s) {
-  return /[çğıöşüÇĞİÖŞÜ]/.test(String(s || ""));
-}
-
-function englishTokenScore(s) {
-  const t = String(s || "").toLowerCase();
-  const tokens = ["the", "and", "for", "with", "discover", "experience", "perfect", "unmatched", "slopes", "snowboarder"];
-  let score = 0;
-  for (const k of tokens) if (t.includes(k)) score += 1;
-  return score;
-}
-
-function turkishTokenScore(s) {
-  const t = String(s || "").toLowerCase();
-  const tokens = ["ve", "ile", "için", "mükemmel", "performans", "dayanıklı", "kış", "spor", "şık", "keşfedin"];
-  let score = 0;
-  for (const k of tokens) if (t.includes(k)) score += 1;
-  return score;
-}
-
-function isLanguageMismatch(lang, ...texts) {
-  const l = sanitizeLanguage(lang);
-  const combined = texts.filter(Boolean).join(" ");
-  if (!combined) return false;
-
-  if (l === "tr") {
-    const hasTr = hasTurkishChars(combined);
-    const enScore = englishTokenScore(combined);
-    const trScore = turkishTokenScore(combined);
-    return (!hasTr && enScore >= 3 && trScore === 0);
-  }
-
-  if (l === "en") {
-    return hasTurkishChars(combined);
-  }
-
-  return false;
 }
 
 async function rewriteJsonToLanguage({ lang, inputJson, keys, max_tokens = 220, onAttempt, onRetry }) {
@@ -587,7 +549,7 @@ async function recordAiUsage(jobId, { model, inputTokens, outputTokens, visionIn
   });
 }
 
-async function generateSeoForProduct({ title, descriptionText, language, settings, onAttempt, onRetry, onUsage }) {
+async function generateSeoForProduct({ title, descriptionText, language, settings, context = {}, contentKind = "product", onAttempt, onRetry, onUsage }) {
   const lang = sanitizeLanguage(language);
   const brand = String(settings?.brandName || "").trim();
   const tone = String(settings?.tone || "default").trim();
@@ -639,7 +601,9 @@ async function generateSeoForProduct({ title, descriptionText, language, setting
           : "";
 
   const sys =
-    "You are an SEO assistant for Shopify product pages. " +
+    `You are an SEO assistant for Shopify ${contentKind === "article" ? "blog articles" : "product pages"}. ` +
+    "Write a compelling, specific meta title and meta description that would earn the click in Google results. " +
+    "Use concrete details from the provided context (product type, brand, key attributes); never invent facts. " +
     outputLanguageGuard(lang) + " " +
     "Return ONLY valid JSON with keys: seoTitle, seoDescription. " +
     `seoTitle max ${titleMaxChars} chars, seoDescription max ${descriptionMaxChars} chars. ` +
@@ -663,8 +627,11 @@ async function generateSeoForProduct({ title, descriptionText, language, setting
     descriptionTemplate
       ? `Description template (optional): ${descriptionTemplate}`
       : "",
-    `Product title: ${title}`,
-    descriptionText ? `Product description: ${descriptionText}` : "",
+    `${contentKind === "article" ? "Article" : "Product"} title: ${title}`,
+    ...buildProductContextLines(context),
+    descriptionText
+      ? `${contentKind === "article" ? "Article content" : "Product description"}: ${String(descriptionText).slice(0, 2500)}`
+      : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -687,56 +654,49 @@ async function generateSeoForProduct({ title, descriptionText, language, setting
   }
 
   return {
-    seoTitle: seoTitle.slice(0, titleMaxChars),
-    seoDescription: seoDescription.slice(0, descriptionMaxChars),
+    seoTitle: truncateAtWord(seoTitle, titleMaxChars),
+    seoDescription: truncateAtWord(seoDescription, descriptionMaxChars),
   };
 }
 
 function hasImageCompositionTerms(text) {
   const t = String(text || "").toLowerCase();
 
+  // Phrases that describe the photo instead of the product (EN + TR + common EU languages).
   const blockedTerms = [
-    "arka plan",
-    "background",
-    "zemin",
-    "düz zemin",
-    "beyaz zemin",
-    "renk",
-    "renklerde",
-    "mavi",
-    "beyaz",
-    "mor",
-    "siyah",
-    "tasarım",
-    "tasarımlı",
-    "tasarımı",
-    "detay",
-    "detayları",
-    "sergileniyor",
-    "sergilenen",
-    "görüntüleniyor",
-    "görünmektedir",
-    "yer alan",
-    "karla kaplı",
-    "karlı",
-    "dağ",
-    "fotoğraf",
-    "görsel",
-    "ambalaj",
-    "packaging",
-    "displayed",
-    "shown",
-    "showcasing",
-    "sleek design",
-    "vibrant colors",
-    "minimal",
-    "modern tasarım",
-    "şık tasarım",
-    "şık detay",
-    "canlı renk",
+    "background", "photo of", "image of", "picture of", "displayed", "shown on", "showcasing", "packaging",
+    "arka plan", "zemin", "fotoğraf", "görsel", "sergileniyor", "görüntüleniyor", "ambalaj",
+    "hintergrund", "foto von", "bild von",
+    "arrière-plan", "photo de", "image de",
+    "fondo", "foto de", "imagen de",
+    "sfondo", "achtergrond",
   ];
 
   return blockedTerms.some((term) => t.includes(term));
+}
+
+const ALT_GOOD_EXAMPLES = [
+  "Organic cotton crew neck t-shirt in navy for everyday wear",
+  "Stainless steel insulated water bottle 750 ml for hiking and the gym",
+  "Vitamin C brightening face serum 30 ml for uneven skin tone",
+];
+
+const ALT_BAD_EXAMPLES = [
+  "Photo of a product on a white background",
+  "A sleek modern design displayed in vibrant colors",
+  "Image showing the packaging on a flat surface",
+];
+
+function altExamplesBlock(languageCode) {
+  const name = languageName(languageCode);
+  return [
+    `Examples below are in English only to illustrate the style. Your output MUST be written in ${name}.`,
+    "Good examples:",
+    ...ALT_GOOD_EXAMPLES,
+    "",
+    "Bad examples:",
+    ...ALT_BAD_EXAMPLES,
+  ];
 }
 
 async function rewriteAltTextProductFocused({
@@ -774,16 +734,11 @@ async function rewriteAltTextProductFocused({
     "- Clearly mention the product type.",
     "- Mention use case, audience, or category only if supported by product title or product context.",
     "- If product context is weak, use the product title and product type only.",
-    "- Do NOT describe background, colors, design, details, scene, surface, camera angle, display style, packaging, or image composition.",
-    "- Avoid these words completely: arka plan, zemin, renk, renklerde, tasarım, detay, sergileniyor, görüntüleniyor, karla kaplı, karlı, dağ, fotoğraf, görsel, ambalaj.",
+    "- Do NOT describe the background, scene, surface, camera angle, display style, packaging, or image composition (in any language).",
     "- Do not invent medical, cosmetic, legal, certification, performance, or guarantee claims.",
     "- Keep it concise and natural.",
     "",
-    "Good examples:",
-    "The Draft Snowboard snowboard kullanımı ve kış sporları için snowboard modeli",
-    "The Compare at Price Snowboard kış sporları için snowboard modeli",
-    "The Archived Snowboard snowboard kullanıcıları için kış sporlarına uygun snowboard modeli",
-    "Be Bright Vitamin C Plus Leke Karşıtı Krem 33 ML cilt lekeleri ve ton eşitsizliği için bakım kremi",
+    ...altExamplesBlock(lang),
   ]
     .filter(Boolean)
     .join("\n");
@@ -884,23 +839,13 @@ async function generateAltTextForImage({
     "",
     "Avoid completely:",
     "- Do not lead with irrelevant background, photography, layout, or display details.",
-    "- Do not say image of, photo of, picture of, product image, görseli, fotoğrafı, ambalajı.",
+    "- Do not start with or include phrases like \"image of\", \"photo of\", \"picture of\" or their equivalents in the output language.",
     "- Do not use salesy language.",
     "- Do not keyword-stuff.",
     "- Do not invent medical, cosmetic, legal, certification, performance, or guarantee claims.",
     "- Do not promise results.",
     "",
-    "Good examples:",
-    "The Archived Snowboard kış sporları ve snowboard kullanımı için snowboard modeli",
-    "The Compare at Price Snowboard kış sporları için snowboard modeli",
-    "The Draft Snowboard snowboard kullanımı ve kış sporları için snowboard modeli",
-    "Be Bright Vitamin C Plus Leke Karşıtı Krem 33 ML cilt lekeleri ve ton eşitsizliği için bakım kremi",
-    "",
-    "Bad examples:",
-    "Karla kaplı bir arka planda Archived Snowboard'un zarif tasarımı sergileniyor",
-    "Mavi ve beyaz renklerde minimal tasarıma sahip bir snowboard",
-    "Düz zemin üzerinde modern bir snowboard tasarımı ve detaylarıyla görüntüleniyor",
-    "Be Bright Vitamin C Plus Leke Karşıtı Krem 33 ML ambalajı beyaz zemin üzerine tasarlanmış",
+    ...altExamplesBlock(lang),
   ]
     .filter(Boolean)
     .join("\n");
@@ -951,40 +896,12 @@ async function generateAltTextForImage({
   }
 
   if (!hasUsableImage && hasImageCompositionTerms(altText)) {
-    const fallbackTitle = String(productTitle || "").trim();
-    const lowerTitle = fallbackTitle.toLowerCase();
-
-    let fallbackProductType = "ürün";
-
-    if (lowerTitle.includes("snowboard")) {
-      fallbackProductType = "snowboard modeli";
-    } else if (
-      lowerTitle.includes("krem") ||
-      lowerTitle.includes("cream") ||
-      lowerTitle.includes("serum") ||
-      lowerTitle.includes("bakım")
-    ) {
-      fallbackProductType = "bakım ürünü";
-    } else if (
-      lowerTitle.includes("shoe") ||
-      lowerTitle.includes("ayakkabı") ||
-      lowerTitle.includes("sneaker")
-    ) {
-      fallbackProductType = "ayakkabı modeli";
-    } else if (
-      lowerTitle.includes("dress") ||
-      lowerTitle.includes("elbise")
-    ) {
-      fallbackProductType = "elbise modeli";
-    }
-
-    altText = fallbackTitle
-      ? `${fallbackTitle} ${fallbackProductType}`.trim()
-      : fallbackProductType;
+    // Last resort: the product title alone is a safe, language-neutral ALT text.
+    altText = String(productTitle || "").trim();
   }
 
   return {
-    altText: altText.slice(0, maxChars),
+    altText: truncateAtWord(altText, maxChars),
   };
 }
 
@@ -1468,7 +1385,7 @@ async function getAdminClientForShop(shop) {
 /** ---- GENERATE ---- */
 async function processGenerate(job) {
   const settings = job.settingsJson ? JSON.parse(job.settingsJson) : {};
-  const language = job.language || "tr";
+  const language = job.language || "en";
 
   const isImageJob = String(job.jobType || "PRODUCT_SEO") === "ALT_TEXT_IMAGES";
   const isBlogJob = String(job.jobType || "PRODUCT_SEO") === "BLOG_SEO_META";
@@ -1600,6 +1517,7 @@ async function processGenerate(job) {
         const out = await generateSeoForProduct({
           title,
           descriptionText: bodyText,
+          contentKind: "article",
           language,
           settings,
           onAttempt: async (attempt) => {
@@ -1651,6 +1569,7 @@ async function processGenerate(job) {
         const out = await generateSeoForProduct({
           title,
           descriptionText: descText,
+          context: { vendor: p?.vendor, productType: p?.productType, tags: p?.tags },
           language,
           settings,
           onAttempt: async (attempt) => {

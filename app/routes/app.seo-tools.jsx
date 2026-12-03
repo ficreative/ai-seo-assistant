@@ -49,6 +49,7 @@ import { createAltTextJob, createGenerateJob, createBlogMetaJob } from "../jobs.
 import { enqueueSeoJob } from "../queue.server";
 import { BILLING_PLANS } from "../billing.plans.js";
 import { getBillingContext, reserveIfFreePlan } from "../billing.gating.server.js";
+import { adminLocaleFromRequest, resolveOutputLanguage } from "../output-language.js";
 import { auditCatalog } from "../seo-audit.js";
 import { createTranslator } from "../i18n.js";
 import { SeoToolsWorkspace } from "../components/seo-tools-workspace.jsx";
@@ -106,7 +107,7 @@ function getAltQuality(altText, duplicateCount = 1) {
 function sanitizeLanguage(input) {
   const raw = String(input || "").trim().toLowerCase();
   const m = raw.match(/^[a-z]{2}/);
-  return m ? m[0] : "tr";
+  return m ? m[0] : "en";
 }
 
 
@@ -415,7 +416,7 @@ export const loader = async ({ request }) => {
 
     // Language should primarily follow Settings page.
   // We keep `lang` in URL only for persistence/back-forward, but settings win.
-  const lang = sanitizeLanguage(settings?.language || url.searchParams.get("lang") || "tr");
+  const lang = resolveOutputLanguage({ settings, requested: url.searchParams.get("lang"), adminLocale: url.searchParams.get("locale") });
 
   const productNumericId = productId.match(/(\d+)$/)?.[1] || "";
   const shopifyQuery = productNumericId
@@ -658,7 +659,7 @@ export const action = async ({ request }) => {
     const storedSettings = await getSettingsFromMetafield(admin);
     const settings = storedSettings || formSettings || {};
 
-    const language = sanitizeLanguage(settings?.language || form.get("language") || "tr");
+    const language = resolveOutputLanguage({ settings, requested: form.get("language"), adminLocale: adminLocaleFromRequest(request) });
 
     const titlesByIdJson = String(form.get("titlesByIdJson") || "{}");
     const titlesById = safeParse(titlesByIdJson, {});
@@ -724,7 +725,7 @@ export const action = async ({ request }) => {
     const formSettings = safeParse(settingsJson, {});
     const storedSettings = await getSettingsFromMetafield(admin);
     const settings = storedSettings || formSettings || {};
-    const language = sanitizeLanguage(settings?.language || form.get("language") || "tr");
+    const language = resolveOutputLanguage({ settings, requested: form.get("language"), adminLocale: adminLocaleFromRequest(request) });
 
     const job = await createAltTextJob({
       shop: session.shop,
@@ -769,7 +770,7 @@ export const action = async ({ request }) => {
     const formSettings = safeParse(settingsJson, {});
     const storedSettings = await getSettingsFromMetafield(admin);
     const settings = storedSettings || formSettings || {};
-    const language = sanitizeLanguage(settings?.language || form.get("language") || "tr");
+    const language = resolveOutputLanguage({ settings, requested: form.get("language"), adminLocale: adminLocaleFromRequest(request) });
 
     // Optional titles map
     const rawTitles = String(form.get("titlesJson") || "{}");
@@ -850,8 +851,8 @@ function truncateText(text, maxLen = 80) {
 /** ----------------------- Component ----------------------- **/
 export default function SeoTools() {
   const data = useLoaderData();
-  const t = createTranslator(data?.lang || "tr");
-  const isTurkish = String(data?.lang || "tr").toLowerCase().startsWith("tr");
+  const t = createTranslator(data?.lang || "en");
+  const isTurkish = String(data?.lang || "en").toLowerCase().startsWith("tr");
   const latestCompletedJob = data.latestCompletedJob || null;
   const blogError = data?.blogError || null;
   const startGenFetcher = useFetcher();
@@ -1310,7 +1311,7 @@ const filteredBlogArticles = useMemo(() => {
   // We intentionally don't hard-reset selection here to avoid relying on
   // a non-existent setter and to keep behavior consistent with Shopify Admin.
 
-    const lang = sanitizeLanguage(data.lang || "tr");
+    const lang = sanitizeLanguage(data.lang || "en");
 
   // P2-12: billing + monthly free limit context
   const billing = data.billing || {
@@ -1607,7 +1608,7 @@ const filteredBlogArticles = useMemo(() => {
     nextParams.delete("before");
     nextParams.set("page", "1");
 
-    nextParams.set("lang", lang || "tr");
+    nextParams.set("lang", lang || "en");
     setSearchParams(nextParams);
   }, [
     searchParams,
@@ -1724,7 +1725,7 @@ const filteredBlogArticles = useMemo(() => {
       }
 
       next.set("limit", nextLimit);
-      next.set("lang", lang || "tr");
+      next.set("lang", lang || "en");
       setSearchParams(next, { replace: true });
     }, 350);
 
@@ -1764,7 +1765,7 @@ const filteredBlogArticles = useMemo(() => {
       next.set("article_meta", blogSeoStatus || "");
       next.set("article_limit", String(blogPageSize || 25));
       next.set("article_page", "1");
-      next.set("lang", lang || "tr");
+      next.set("lang", lang || "en");
       setSearchParams(next, { replace: true });
     }, 350);
 

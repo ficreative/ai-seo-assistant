@@ -797,7 +797,7 @@ export async function action({ request, params }) {
     const newJob = await createGenerateJob({
       shop: session.shop,
       seed: {
-        language: String(job.language || "tr"),
+        language: String(job.language || "en"),
         settings: seedSettings,
         fields: { metaTitle: Boolean(job.metaTitle ?? true), metaDescription: Boolean(job.metaDescription ?? true) },
       },

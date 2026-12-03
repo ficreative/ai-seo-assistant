@@ -8,6 +8,7 @@ import {
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import { createTranslator } from "../i18n.js";
+import { defaultOutputLanguage } from "../output-language.js";
 import {
   Page,
   Layout,
@@ -142,7 +143,7 @@ export default function Settings() {
 
   const defaults = useMemo(
     () => ({
-      language: "tr",
+      language: defaultOutputLanguage(locale),
       tone: "default",
       maxLength: "standard",
       apiMode: "auto",
@@ -162,7 +163,7 @@ export default function Settings() {
       titleTemplate: "",
       descriptionTemplate: "",
     }),
-    [],
+    [locale],
   );
 
   const [form, setForm] = useState(defaults);
@@ -268,8 +269,8 @@ export default function Settings() {
                 <Select
                   label={isTurkish ? "AI çıktı dili" : "AI output language"}
                   options={[
-                    { label: "Turkish (tr)", value: "tr" },
                     { label: "English (en)", value: "en" },
+                    { label: "Turkish (tr)", value: "tr" },
                     { label: "German (de)", value: "de" },
                     { label: "French (fr)", value: "fr" },
                     { label: "Spanish (es)", value: "es" },
