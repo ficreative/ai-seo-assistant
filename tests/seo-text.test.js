@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildProductContextLines, isLanguageMismatch, redactRedisUrl, truncateAtWord } from "../app/seo-text.js";
+import { buildProductContextLines, isLanguageMismatch, redactRedisUrl, truncateAtWord, truncateDescription } from "../app/seo-text.js";
 import { defaultOutputLanguage, resolveOutputLanguage } from "../app/output-language.js";
 
 test("truncateAtWord never cuts a word in half", () => {
@@ -48,4 +48,13 @@ test("redactRedisUrl hides the password", () => {
   assert.equal(redactRedisUrl("rediss://default:s3cret@host:6379"), "rediss://default:***@host:6379");
   assert.equal(redactRedisUrl("redis://127.0.0.1:6379"), "redis://127.0.0.1:6379");
   assert.equal(redactRedisUrl(""), "");
+});
+
+test("truncateDescription ends on a full sentence when one is close to the limit", () => {
+  const text = "Discover our liquid foundation with SPF 50+. Perfect for all skin types, it offers full coverage while protecting your skin";
+  assert.equal(truncateDescription(text, 70), "Discover our liquid foundation with SPF 50+.");
+  assert.equal(truncateDescription(text, 100), "Discover our liquid foundation with SPF 50+. Perfect for all skin types, it offers full coverage");
+  assert.equal(truncateDescription("Short and sweet.", 160), "Short and sweet.");
+  // No sentence end in the usable range: fall back to a word boundary.
+  assert.equal(truncateDescription("One very long sentence without any stop that keeps going on and on", 30), "One very long sentence without");
 });

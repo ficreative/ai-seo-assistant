@@ -6,7 +6,7 @@ import prisma from "../db.server.js";
 import { unauthenticated } from "../shopify.server.js";
 import { reserveIfFreePlan } from "../billing.gating.server.js";
 import { initSentry, captureException } from "../utils/sentry.server.js";
-import { isLanguageMismatch, truncateAtWord, buildProductContextLines, redactRedisUrl } from "../seo-text.js";
+import { isLanguageMismatch, truncateAtWord, truncateDescription, buildProductContextLines, redactRedisUrl } from "../seo-text.js";
 
 const QUEUE_NAME = "seo-jobs";
 
@@ -607,6 +607,8 @@ async function generateSeoForProduct({ title, descriptionText, language, setting
     outputLanguageGuard(lang) + " " +
     "Return ONLY valid JSON with keys: seoTitle, seoDescription. " +
     `seoTitle max ${titleMaxChars} chars, seoDescription max ${descriptionMaxChars} chars. ` +
+    "These are hard limits: count characters and stay safely under them. " +
+    "The description must be complete sentences and must not end mid-sentence. " +
     "No markdown, no extra keys.";
 
   const user = [
@@ -655,7 +657,7 @@ async function generateSeoForProduct({ title, descriptionText, language, setting
 
   return {
     seoTitle: truncateAtWord(seoTitle, titleMaxChars),
-    seoDescription: truncateAtWord(seoDescription, descriptionMaxChars),
+    seoDescription: truncateDescription(seoDescription, descriptionMaxChars),
   };
 }
 

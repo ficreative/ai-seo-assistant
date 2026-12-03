@@ -35,6 +35,23 @@ export function redactRedisUrl(url) {
   }
 }
 
+/**
+ * Shorten a meta description: prefer ending at the last complete sentence when one ends
+ * reasonably close to the limit, otherwise fall back to a word boundary.
+ */
+export function truncateDescription(text, maxChars) {
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  const max = Math.max(0, Number(maxChars) || 0);
+  if (!max || value.length <= max) return value;
+
+  const window = value.slice(0, max);
+  const sentenceEnd = Math.max(window.lastIndexOf(". "), window.lastIndexOf("! "), window.lastIndexOf("? "));
+  const endsExactly = /[.!?]$/.test(window) ? window.length - 1 : -1;
+  const cut = Math.max(sentenceEnd, endsExactly);
+  if (cut >= Math.floor(max * 0.6)) return window.slice(0, cut + 1).trim();
+  return truncateAtWord(value, max);
+}
+
 /** Extra product facts passed to the model so metadata is specific rather than generic. */
 export function buildProductContextLines({ vendor, productType, tags } = {}) {
   const cleanTags = (Array.isArray(tags) ? tags : [])
