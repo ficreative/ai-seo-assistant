@@ -903,6 +903,10 @@ async function generateAltTextForImage({
     altText = String(productTitle || "").trim();
   }
 
+  // Never report an empty ALT as a success (e.g. when the model refuses because the photo and title
+  // do not match); the product title is a safe, language-neutral fallback.
+  if (!altText) altText = String(productTitle || "").trim();
+
   return {
     altText: truncateAtWord(altText, maxChars),
   };
