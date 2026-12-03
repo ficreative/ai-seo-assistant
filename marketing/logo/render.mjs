@@ -6,9 +6,10 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { icons as v1 } from "./icons.mjs";
 import { icons as v2 } from "./icons-v2.mjs";
+import { icons as v3 } from "./icons-v3.mjs";
 
 // ROUND=2 renders the second set of concepts.
-const icons = process.env.ROUND === "2" ? v2 : v1;
+const icons = { 1: v1, 2: v2, 3: v3 }[process.env.ROUND || "1"];
 
 const run = promisify(execFile);
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -34,7 +35,7 @@ for (const [name, svg] of Object.entries(icons)) {
 }
 
 const dataUri = (svg) => `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-const labels = { "a-spark-lens": "A · Spark lens", "b-snippet": "B · Search snippet", "c-check-image": "C · Image check", "d-neural-lens": "D · Neural lens", "e-cart-lens": "E · Cart lens", "f-bag-search": "F · Bag search", "g-ai-monogram": "G · AI monogram" };
+const labels = { "a-spark-lens": "A · Spark lens", "b-snippet": "B · Search snippet", "c-check-image": "C · Image check", "d-neural-lens": "D · Neural lens", "e-cart-lens": "E · Cart lens", "f-bag-search": "F · Bag search", "g-ai-monogram": "G · AI monogram", "h-rising-rank": "H · Rising rank", "i-smart-tag": "I · Smart tag", "j-magic-wand": "J · Magic wand", "k-meta-brackets": "K · Meta brackets" };
 const cards = Object.entries(icons).map(([name, svg]) => `
   <div class="col">
     <div class="label">${labels[name]}</div>
@@ -53,5 +54,5 @@ const sheet = body(`<div class="wrap">${cards}</div>`, `font-family:Inter,-apple
   .row.dark{background:#1A1A1A;color:#fff;border-color:#1A1A1A;font-size:15px;font-weight:600}
   .t{font-weight:700;font-size:17px;color:#10231C}.s{font-size:12px;color:#5C6B64;margin-top:3px}
   body{margin:0`);
-await shot(sheet, `${out}/comparison${process.env.ROUND === "2" ? "-v2" : ""}.png`, 1600, 900);
+await shot(sheet, `${out}/comparison${process.env.ROUND && process.env.ROUND !== "1" ? `-v${process.env.ROUND}` : ""}.png`, 1600, 900);
 console.log("done");
