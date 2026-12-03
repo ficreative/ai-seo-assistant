@@ -550,6 +550,52 @@ async function recordAiUsage(jobId, { model, inputTokens, outputTokens, visionIn
   });
 }
 
+const CONTENT_KIND_LABELS = {
+  product: { plural: "product pages", noun: "Product", body: "Product description" },
+  article: { plural: "blog articles", noun: "Article", body: "Article content" },
+  collection: { plural: "collection pages", noun: "Collection", body: "Collection description and featured products" },
+  page: { plural: "store pages (such as About, FAQ or Contact)", noun: "Page", body: "Page content" },
+};
+
+// Job types whose SEO lives in global.title_tag / global.description_tag metafields on a single owner.
+const CONTENT_JOB_TYPES = { COLLECTION_SEO: { targetType: "COLLECTION", kind: "collection" }, PAGE_SEO: { targetType: "PAGE", kind: "page" } };
+
+/** Collection or Page with the fields needed to generate and snapshot SEO. */
+async function fetchContentNode(admin, id) {
+  const query = `#graphql
+    query ContentSeoNode($id: ID!) {
+      node(id: $id) {
+        __typename
+        ... on Collection {
+          id title descriptionHtml
+          products(first: 10) { nodes { title } }
+          titleTag: metafield(namespace: "global", key: "title_tag") { value }
+          descriptionTag: metafield(namespace: "global", key: "description_tag") { value }
+        }
+        ... on Page {
+          id title body
+          titleTag: metafield(namespace: "global", key: "title_tag") { value }
+          descriptionTag: metafield(namespace: "global", key: "description_tag") { value }
+        }
+      }
+    }
+  `;
+  const resp = await withTimeout(admin.graphql(query, { variables: { id } }), 30_000, "Shopify GraphQL fetchContentNode");
+  const json = await withTimeout(resp.json(), 30_000, "Shopify GraphQL fetchContentNode json");
+  const node = json?.data?.node;
+  if (!node || !["Collection", "Page"].includes(node.__typename)) return null;
+  return node;
+}
+
+function contentNodeText(node) {
+  if (!node) return "";
+  if (node.__typename === "Collection") {
+    const products = (node.products?.nodes || []).map((product) => product?.title).filter(Boolean);
+    return [stripHtml(node.descriptionHtml || ""), products.length ? `Products in this collection: ${products.join(", ")}` : ""].filter(Boolean).join("\n");
+  }
+  return stripHtml(node.body || "");
+}
+
 async function generateSeoForProduct({ title, descriptionText, language, settings, context = {}, contentKind = "product", onAttempt, onRetry, onUsage }) {
   const lang = sanitizeLanguage(language);
   const brand = String(settings?.brandName || "").trim();
@@ -602,7 +648,7 @@ async function generateSeoForProduct({ title, descriptionText, language, setting
           : "";
 
   const sys =
-    `You are an SEO assistant for Shopify ${contentKind === "article" ? "blog articles" : "product pages"}. ` +
+    `You are an SEO assistant for Shopify ${CONTENT_KIND_LABELS[contentKind]?.plural || "product pages"}. ` +
     "Write a compelling, specific meta title and meta description that would earn the click in Google results. " +
     "Use concrete details from the provided context (product type, brand, key attributes); never invent facts. " +
     outputLanguageGuard(lang) + " " +
@@ -630,10 +676,10 @@ async function generateSeoForProduct({ title, descriptionText, language, setting
     descriptionTemplate
       ? `Description template (optional): ${descriptionTemplate}`
       : "",
-    `${contentKind === "article" ? "Article" : "Product"} title: ${title}`,
+    `${CONTENT_KIND_LABELS[contentKind]?.noun || "Product"} title: ${title}`,
     ...buildProductContextLines(context),
     descriptionText
-      ? `${contentKind === "article" ? "Article content" : "Product description"}: ${String(descriptionText).slice(0, 2500)}`
+      ? `${CONTENT_KIND_LABELS[contentKind]?.body || "Product description"}: ${String(descriptionText).slice(0, 2500)}`
       : "",
   ]
     .filter(Boolean)
@@ -1396,6 +1442,7 @@ async function processGenerate(job) {
 
   const isImageJob = String(job.jobType || "PRODUCT_SEO") === "ALT_TEXT_IMAGES";
   const isBlogJob = String(job.jobType || "PRODUCT_SEO") === "BLOG_SEO_META";
+  const contentJob = CONTENT_JOB_TYPES[String(job.jobType || "")] || null;
 
   const admin = await getAdminClientForShop(job.shop);
 
@@ -1408,7 +1455,7 @@ async function processGenerate(job) {
     where: {
       jobId: job.id,
       status: { in: ["queued", "failed"] },
-      ...(isImageJob ? { targetType: "IMAGE" } : isBlogJob ? { targetType: "BLOG_ARTICLE" } : { targetType: "PRODUCT" }),
+      ...(isImageJob ? { targetType: "IMAGE" } : isBlogJob ? { targetType: "BLOG_ARTICLE" } : contentJob ? { targetType: contentJob.targetType } : { targetType: "PRODUCT" }),
     },
     orderBy: { id: "asc" },
   });
@@ -1513,6 +1560,44 @@ async function processGenerate(job) {
           where: { id: job.id },
           data: { okCount: { increment: 1 } },
         });
+      } else if (contentJob) {
+        const ownerId = String(item.targetId || item.productId || "");
+        if (!ownerId) throw new Error(`Missing id for ${contentJob.targetType} item`);
+        const node = await fetchContentNode(admin, ownerId);
+        if (!node) throw new Error(`${contentJob.kind} not found or not accessible`);
+
+        const out = await generateSeoForProduct({
+          title: node.title || item.productTitle || "",
+          descriptionText: contentNodeText(node),
+          contentKind: contentJob.kind,
+          language,
+          settings,
+          onAttempt: async () => {
+            await prisma.seoJobItem.update({ where: { id: item.id }, data: { genAttempts: { increment: 1 } } });
+            await prisma.seoJob.update({ where: { id: job.id }, data: { totalAttempts: { increment: 1 } } });
+          },
+          onRetry: async (waitMs, err) => {
+            await prisma.seoJobItem.update({
+              where: { id: item.id },
+              data: { genRetryWaitMs: { increment: Math.max(0, Number(waitMs || 0)) }, error: err?.message ? String(err.message).slice(0, 900) : null },
+            });
+            await prisma.seoJob.update({ where: { id: job.id }, data: { totalRetryWaitMs: { increment: Math.max(0, Number(waitMs || 0)) } } });
+          },
+          onUsage: (usage) => recordAiUsage(job.id, usage),
+        });
+
+        await prisma.seoJobItem.update({
+          where: { id: item.id },
+          data: {
+            status: "success",
+            finishedAt: new Date(),
+            productTitle: node.title || item.productTitle,
+            seoTitle: job.metaTitle ? out?.seoTitle || null : item.seoTitle,
+            seoDescription: job.metaDescription ? out?.seoDescription || null : item.seoDescription,
+            error: null,
+          },
+        });
+        await prisma.seoJob.update({ where: { id: job.id }, data: { okCount: { increment: 1 } } });
       } else if (isBlogJob) {
         const articleId = String(item.targetId || item.productId || "");
         if (!articleId) throw new Error("Missing articleId for BLOG_ARTICLE item");
@@ -1686,6 +1771,7 @@ async function processPublish(job) {
 
   const isImageJob = String(job.jobType || "PRODUCT_SEO") === "ALT_TEXT_IMAGES";
   const isBlogJob = String(job.jobType || "PRODUCT_SEO") === "BLOG_SEO_META";
+  const contentJob = CONTENT_JOB_TYPES[String(job.jobType || "")] || null;
 
   await prisma.seoJob.update({
     where: { id: job.id },
@@ -1702,7 +1788,7 @@ async function processPublish(job) {
     where: {
       jobId: job.id,
       publishStatus: { in: ["queued", "failed"] },
-      ...(isImageJob ? { targetType: "IMAGE" } : isBlogJob ? { targetType: "BLOG_ARTICLE" } : { targetType: "PRODUCT" }),
+      ...(isImageJob ? { targetType: "IMAGE" } : isBlogJob ? { targetType: "BLOG_ARTICLE" } : contentJob ? { targetType: contentJob.targetType } : { targetType: "PRODUCT" }),
     },
     orderBy: { id: "asc" },
   });
@@ -1814,8 +1900,48 @@ async function processPublish(job) {
           }
         );
       } else {
+        if (contentJob) {
+          // Collections and pages keep SEO in global metafields on the owner itself.
+          const ownerId = String(item.targetId || item.productId || "");
+          if (!ownerId) throw new Error(`Missing id for ${contentJob.targetType} item`);
+          if (!item.restorePrevious) {
+            const live = await fetchContentNode(admin, ownerId);
+            await prisma.seoJobItem.update({
+              where: { id: item.id },
+              data: {
+                previousSeoTitle: String(live?.titleTag?.value || ""),
+                previousSeoDescription: String(live?.descriptionTag?.value || ""),
+                rollbackStatus: "idle", rollbackError: null, rolledBackAt: null,
+              },
+            });
+          }
+          const contentOptions = {
+            onAttempt: async (attemptNumber) => {
+              await prisma.seoJobItem.update({ where: { id: item.id }, data: { publishAttempts: attemptNumber } });
+            },
+            onRetry: async ({ waitMs, status }) => {
+              await touchLock(job.id, job.lockOwner, 5 * 60_000, job.shop);
+              const msg = `Shopify transient error (${status || "?"}). Retrying in ${Math.max(1, Math.ceil(waitMs / 1000))}s…`;
+              await prisma.seoJobItem.update({ where: { id: item.id }, data: { publishRetryWaitMs: { increment: waitMs }, publishError: msg } });
+            },
+            onThrottle,
+          };
+          if (item.restorePrevious) {
+            await restoreSeoMetafields(admin, ownerId, item.previousSeoTitle || "", item.previousSeoDescription || "", {
+              ...contentOptions,
+              metaTitle: Boolean(job?.metaTitle ?? true),
+              metaDescription: Boolean(job?.metaDescription ?? true),
+            });
+          } else {
+            // Publishing never clears a field: only non-empty generated values are written.
+            await restoreSeoMetafields(admin, ownerId, item.seoTitle || "", item.seoDescription || "", {
+              ...contentOptions,
+              metaTitle: Boolean((job?.metaTitle ?? true) && String(item.seoTitle || "").trim()),
+              metaDescription: Boolean((job?.metaDescription ?? true) && String(item.seoDescription || "").trim()),
+            });
+          }
         // BLOG jobs must update Article SEO metafields, not Product SEO.
-        if (isBlogJob) {
+        } else if (isBlogJob) {
           const articleId = String(item.targetId || item.productId || "");
           if (!articleId) throw new Error("Missing articleId for BLOG_ARTICLE item");
 

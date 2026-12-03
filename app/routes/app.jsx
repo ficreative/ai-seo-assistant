@@ -76,6 +76,7 @@ export default function App() {
         <s-link href={`/app${navQuery}`} rel="home">{isTurkish ? "Ana sayfa" : "Home"}</s-link>
         <s-link href={`/app/onboarding${navQuery}`}>{t("getStarted")}</s-link>
         <s-link href={`/app/seo-tools${navQuery}`}>{t("seoTools")}</s-link>
+        <s-link href={`/app/content-seo${navQuery}`}>{isTurkish ? "Koleksiyon ve sayfalar" : "Collections & pages"}</s-link>
         <s-link href={`/app/seo-audit${navQuery}`}>{t("seoAudit")}</s-link>
         <s-link href={`/app/generation-history${navQuery}`}>{t("generationHistory")}</s-link>
         <s-link href={`/app/billing${navQuery}`}>{t("billing")}</s-link>

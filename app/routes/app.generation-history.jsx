@@ -193,6 +193,8 @@ function jobTypeLabel(jobType) {
   if (t === "ALT_TEXT_IMAGES") return "Alt Text (Images)";
   // Backward/forward compat
   if (t === "BLOG_SEO_META") return "Blog SEO Meta";
+  if (t === "COLLECTION_SEO") return "Collection SEO";
+  if (t === "PAGE_SEO") return "Page SEO";
   if (t === "BLOG_META") return "Blog Meta";
   return t || "-";
 }
@@ -540,6 +542,8 @@ export default function GenerationHistory() {
               { label: "Alt Text (Images)", value: "ALT_TEXT_IMAGES" },
               { label: "Blog Meta", value: "BLOG_META" },
               { label: "Blog SEO Meta", value: "BLOG_SEO_META" },
+              { label: "Collection SEO", value: "COLLECTION_SEO" },
+              { label: "Page SEO", value: "PAGE_SEO" },
             ]}
             selected={[String(effectiveMeta?.jobType || "")]}
             onChange={(selected) => {

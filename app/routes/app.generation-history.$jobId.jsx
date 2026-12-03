@@ -252,6 +252,16 @@ async function fetchLiveArticleSeo(admin, articleIds) {
           titleTag: metafield(namespace: "global", key: "title_tag") { value }
           descriptionTag: metafield(namespace: "global", key: "description_tag") { value }
         }
+        ... on Collection {
+          id
+          titleTag: metafield(namespace: "global", key: "title_tag") { value }
+          descriptionTag: metafield(namespace: "global", key: "description_tag") { value }
+        }
+        ... on Page {
+          id
+          titleTag: metafield(namespace: "global", key: "title_tag") { value }
+          descriptionTag: metafield(namespace: "global", key: "description_tag") { value }
+        }
       }
     }`;
 
@@ -344,7 +354,8 @@ export async function loader({ request, params }) {
   if (!job) throw new Response("Not found", { status: 404 });
 
   const isImageJob = String(job.jobType || "PRODUCT_SEO") === "ALT_TEXT_IMAGES";
-  const isBlogJob = String(job.jobType || "PRODUCT_SEO") === "BLOG_SEO_META";
+  // Blog articles, collections and pages all keep SEO in global metafields on one owner GID.
+  const isBlogJob = ["BLOG_SEO_META", "COLLECTION_SEO", "PAGE_SEO"].includes(String(job.jobType || "PRODUCT_SEO"));
 
   const productIds = isImageJob || isBlogJob
     ? []
@@ -379,7 +390,8 @@ export async function action({ request, params }) {
   if (!job) throw new Response("Not found", { status: 404 });
 
   const isImageJob = String(job.jobType || "PRODUCT_SEO") === "ALT_TEXT_IMAGES";
-  const isBlogJob = String(job.jobType || "PRODUCT_SEO") === "BLOG_SEO_META";
+  // Blog articles, collections and pages all keep SEO in global metafields on one owner GID.
+  const isBlogJob = ["BLOG_SEO_META", "COLLECTION_SEO", "PAGE_SEO"].includes(String(job.jobType || "PRODUCT_SEO"));
 
   // Retry whole job (used for stuck recovery)
   if (intent === "retry_job_generate") {
@@ -1188,7 +1200,7 @@ export default function GenerationDetails() {
   const loading = !job;
 
   const isImageJob = useMemo(() => String(job?.jobType || "PRODUCT_SEO") === "ALT_TEXT_IMAGES", [job?.jobType]);
-  const isBlogJob = useMemo(() => String(job?.jobType || "PRODUCT_SEO") === "BLOG_SEO_META", [job?.jobType]);
+  const isBlogJob = useMemo(() => ["BLOG_SEO_META", "COLLECTION_SEO", "PAGE_SEO"].includes(String(job?.jobType || "PRODUCT_SEO")), [job?.jobType]);
 
   const itemKey = useCallback(
     (it) => {
@@ -1717,7 +1729,7 @@ export default function GenerationDetails() {
           <Box padding="300" background="bg-surface" borderRadius="200" shadow="300" style={{ position: "sticky", top: 0, zIndex: 3 }}>
             <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
               <InlineStack gap="200" blockAlign="center">
-                <Text as="span" fontWeight="semibold">{isImageJob ? "Image ALT" : isBlogJob ? "Blog SEO" : "Product SEO"}</Text>
+                <Text as="span" fontWeight="semibold">{isImageJob ? "Image ALT" : job?.jobType === "COLLECTION_SEO" ? "Collection SEO" : job?.jobType === "PAGE_SEO" ? "Page SEO" : isBlogJob ? "Blog SEO" : "Product SEO"}</Text>
                 <Badge tone={status === "success" ? "success" : status === "failed" ? "critical" : status === "running" ? "info" : "attention"}>{status || "queued"}</Badge>
                 <Text as="span" variant="bodySm" tone="subdued">Job #{jobId}</Text>
               </InlineStack>
@@ -2288,7 +2300,7 @@ export default function GenerationDetails() {
         <Text as="p" variant="bodySm" tone="subdued">
           {`https://${String(settings?.brandName || "your-store")
             .toLowerCase()
-            .replace(/\s+/g, "")}.com/products/...`}
+            .replace(/\s+/g, "")}.com/${/\/Collection\//.test(String(it.productId || "")) ? "collections" : /\/Page\//.test(String(it.productId || "")) ? "pages" : /\/Article\//.test(String(it.productId || "")) ? "blogs" : "products"}/...`}
         </Text>
         <Text as="p" variant="bodySm" tone="subdued">
           {clampText(draftDesc || "", q.maxDesc)}

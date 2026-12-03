@@ -22,6 +22,8 @@ function formatDate(value) {
 function jobLabel(type) {
   if (type === "ALT_TEXT_IMAGES") return "Image ALT text";
   if (type === "BLOG_SEO_META") return "Blog SEO";
+  if (type === "COLLECTION_SEO") return "Collection SEO";
+  if (type === "PAGE_SEO") return "Page SEO";
   return "Product SEO";
 }
 

@@ -178,6 +178,48 @@ export async function createBlogMetaJob({ shop, seed, articles = [], usageReserv
 }
 
 
+const CONTENT_TARGETS = { COLLECTION: "COLLECTION_SEO", PAGE: "PAGE_SEO" };
+
+/**
+ * Collection or Page SEO job (meta title/description stored in global metafields).
+ * - kind: "COLLECTION" | "PAGE"
+ * - targets: [{ id: gid, title }]
+ */
+export async function createContentSeoJob({ shop, seed, kind, targets = [], usageReserved = false }) {
+  const jobType = CONTENT_TARGETS[kind];
+  if (!jobType) throw new Error(`Unsupported content kind: ${kind}`);
+  const items = (targets || []).filter((t) => t?.id);
+
+  return prisma.seoJob.create({
+    data: {
+      id: newJobId(),
+      shop,
+      status: "queued",
+      jobType,
+      aiModel: modelForJob(jobType),
+      promptVersion: SEO_PROMPT_VERSION,
+      total: items.length,
+      language: sanitizeLanguage(seed?.language),
+      settingsJson: seed?.settings ? JSON.stringify(seed.settings) : null,
+      metaTitle: seed?.fields?.metaTitle !== false,
+      metaDescription: seed?.fields?.metaDescription !== false,
+      usageReserved: Boolean(usageReserved),
+      usageCount: items.length,
+      items: {
+        create: items.map((t) => ({
+          targetType: kind,
+          targetId: String(t.id),
+          // productId carries the owner GID, as blog jobs do, so shared UI code keeps working.
+          productId: String(t.id),
+          productTitle: t.title ? String(t.title) : null,
+          status: "queued",
+        })),
+      },
+    },
+    include: { items: true },
+  });
+}
+
 /**
  * Publish başlatma (şemanı bilmeden minimum güvenli)
  * - Job status'ü queued'a çeker
