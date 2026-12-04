@@ -333,10 +333,16 @@ function buildEmbeddedSearch(currentSearch) {
     (typeof window !== "undefined" ? window.sessionStorage.getItem("shopifyEmbedded") : "") ||
     "";
 
+  const locale =
+    p.get("locale") ||
+    (typeof window !== "undefined" ? window.sessionStorage.getItem("shopifyLocale") : "") ||
+    "";
+
   const out = new URLSearchParams();
   if (shop) out.set("shop", shop);
   if (host) out.set("host", host);
   if (embedded) out.set("embedded", embedded);
+  if (locale) out.set("locale", locale);
 
   const qs = out.toString();
   return qs ? `?${qs}` : "";

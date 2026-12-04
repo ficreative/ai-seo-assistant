@@ -1,6 +1,6 @@
 // app/routes/app.jsx
 import { useEffect, useMemo, useState } from "react";
-import { Outlet, useLoaderData, useRouteError, isRouteErrorResponse } from "react-router";
+import { Outlet, useLoaderData, useLocation, useNavigate, useRouteError, isRouteErrorResponse } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider as ShopifyAppProvider } from "@shopify/shopify-app-react-router/react";
 import { Page, Banner, Text, BlockStack, Box, Button, InlineStack } from "@shopify/polaris";
@@ -42,6 +42,20 @@ export default function App() {
   const isTurkish = String(locale).toLowerCase().startsWith("tr");
   const t = createTranslator(locale);
   const [planBannerDismissed, setPlanBannerDismissed] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // Links like url="/app/support" drop Shopify's ?locale=, and every loader would fall back to English.
+  // Put the remembered admin language back on the URL so pages keep the merchant's language.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(location.search);
+    if (params.get("locale")) return;
+    const remembered = window.sessionStorage.getItem("shopifyLocale");
+    if (!remembered) return;
+    params.set("locale", remembered);
+    navigate(`${location.pathname}?${params.toString()}${location.hash || ""}`, { replace: true, preventScrollReset: true });
+  }, [location.pathname, location.search, location.hash, navigate]);
   const freeUsagePercent = billing?.free?.limit ? Math.round((billing.free.used / billing.free.limit) * 100) : 0;
 
   useEffect(() => {
@@ -58,6 +72,7 @@ export default function App() {
     if (shop) window.sessionStorage.setItem("shopifyShop", shop);
     if (host) window.sessionStorage.setItem("shopifyHost", host);
     if (embedded) window.sessionStorage.setItem("shopifyEmbedded", embedded);
+    if (locale && new URLSearchParams(window.location.search).get("locale")) window.sessionStorage.setItem("shopifyLocale", locale);
   }, [shop, host, embedded, locale]);
 
   const navQuery = useMemo(() => {

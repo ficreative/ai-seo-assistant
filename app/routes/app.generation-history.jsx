@@ -264,10 +264,14 @@ function getEmbeddedQuery(locationSearch, loaderData) {
     loaderData?.embedded ||
     "";
 
+  // Keep the admin language too, otherwise the next page falls back to English.
+  const locale = p.get("locale") || ss?.getItem("shopifyLocale") || loaderData?.locale || "";
+
   const out = new URLSearchParams();
   if (shop) out.set("shop", shop);
   if (host) out.set("host", host);
   if (embedded) out.set("embedded", embedded);
+  if (locale) out.set("locale", locale);
 
   const qs = out.toString();
   return qs ? `?${qs}` : "";
