@@ -1,8 +1,10 @@
+import { useUiText } from "../ui-text.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFetcher, useLoaderData, useLocation, useNavigate, useRevalidator, useSearchParams } from "react-router";
 import { Badge, Banner, BlockStack, Box, Button, Card, Checkbox, Divider, InlineGrid, InlineStack, Modal, Page, ProgressBar, Select, Text, TextField, Tooltip } from "@shopify/polaris";
 import { authenticate } from "../shopify.server.js";
 import { auditCatalog } from "../seo-audit.js";
+import { getCatalogAudit } from "../catalog-audit.server.js";
 import { createAltTextJob, createGenerateJob } from "../jobs.server.js";
 import { enqueueSeoJob } from "../queue.server.js";
 import { getBillingContext, reserveIfFreePlan } from "../billing.gating.server.js";
@@ -53,37 +55,13 @@ async function fetchSelectedProducts(admin, ids) {
 export async function loader({ request }) {
   const { admin, session } = await authenticate.admin(request);
   const locale = new URL(request.url).searchParams.get("locale") || "en";
-  const limit = Math.min(1000, Math.max(1, Number(process.env.SEO_AUDIT_MAX_PRODUCTS || 500)));
-  const products = [];
-  let cursor = null;
-  let hasNextPage = true;
-
-  while (hasNextPage && products.length < limit) {
-    const response = await admin.graphql(`#graphql
-      query SeoAuditProducts($first: Int!, $after: String) {
-        products(first: $first, after: $after, sortKey: UPDATED_AT, reverse: true) {
-          nodes {
-            id title status
-            seo { title description }
-            media(first: 50) { nodes { ... on MediaImage { id image { url altText } } } }
-          }
-          pageInfo { hasNextPage endCursor }
-        }
-      }
-    `, { variables: { first: Math.min(100, limit - products.length), after: cursor } });
-    const json = await response.json();
-    const connection = json?.data?.products;
-    if (!connection) throw new Response("Products could not be loaded", { status: 502 });
-    products.push(...connection.nodes);
-    hasNextPage = Boolean(connection.pageInfo?.hasNextPage);
-    cursor = connection.pageInfo?.endCursor || null;
-  }
-
+  const fresh = new URL(request.url).searchParams.get("fresh") === "1";
+  const scan = await getCatalogAudit(admin, session.shop, { fresh });
   const billing = await getBillingContext({ shop: session.shop, admin });
   return {
-    audit: auditCatalog(products),
-    truncated: hasNextPage,
-    scannedAt: new Date().toISOString(),
+    audit: scan.audit,
+    truncated: scan.truncated,
+    scannedAt: scan.scannedAt,
     locale,
     billing: { isPro: billing.isPro, free: billing.free },
   };
@@ -160,6 +138,7 @@ const issueHelp = (issue) => {
 };
 
 export default function SeoAuditPage() {
+  const L = useUiText();
   const { audit, truncated, scannedAt, locale, billing } = useLoaderData();
   const { summary, rows } = audit;
   const openIssues = summary.needsWork + summary.critical;
@@ -270,13 +249,13 @@ export default function SeoAuditPage() {
   };
 
   return (
-      <Page fullWidth title={isTurkish ? "SEO Denetimi" : "SEO Audit"} subtitle={isTurkish ? "Arama ve erişilebilirlik etkisi en yüksek katalog sorunlarını bulun." : "Find the catalog issues with the biggest search and accessibility impact."} primaryAction={{ content: isTurkish ? "SEO araçlarını aç" : "Open SEO tools", url: "/app/seo-tools" }}>
+      <Page fullWidth title={isTurkish ? "SEO Denetimi" : "SEO Audit"} subtitle={isTurkish ? "Arama ve erişilebilirlik etkisi en yüksek katalog sorunlarını bulun." : "Find the catalog issues with the biggest search and accessibility impact."} primaryAction={{ content: isTurkish ? "SEO araçlarını aç" : L("Open SEO tools"), url: "/app/seo-tools" }}>
       <BlockStack gap="400">
         {fetcher.data?.ok === false ? (
           <Banner
             tone={limitError ? "warning" : "critical"}
-            title={limitError ? (isTurkish ? "Free plan limiti doldu" : "Free plan limit reached") : (isTurkish ? "Üretim başlatılamadı" : "Could not start generation")}
-            action={limitError ? { content: isTurkish ? "Planları görüntüle" : "View plans", url: "/app/billing" } : undefined}
+            title={limitError ? (isTurkish ? "Free plan limiti doldu" : L("Free plan limit reached")) : (isTurkish ? "Üretim başlatılamadı" : "Could not start generation")}
+            action={limitError ? { content: isTurkish ? "Planları görüntüle" : L("View plans"), url: "/app/billing" } : undefined}
           >
             {fetcher.data.error}
           </Banner>
@@ -292,8 +271,8 @@ export default function SeoAuditPage() {
         {!billing.isPro ? (
           <Banner
             tone={exceedsFreeLimit ? "warning" : "info"}
-            title={exceedsFreeLimit ? "Selection exceeds your Free plan allowance" : "Free plan usage"}
-            action={{ content: "View plans", url: "/app/billing" }}
+            title={exceedsFreeLimit ? L("Selection exceeds your Free plan allowance") : L("Free plan usage")}
+            action={{ content: L("View plans"), url: "/app/billing" }}
           >
             <BlockStack gap="200">
               <Text as="p">
@@ -308,7 +287,7 @@ export default function SeoAuditPage() {
             </BlockStack>
           </Banner>
         ) : null}
-        <Banner tone="info" action={{ content: isTurkish ? "Yenile" : "Refresh", onAction: () => revalidator.revalidate(), loading: revalidator.state !== "idle" }}>
+        <Banner tone="info" action={{ content: isTurkish ? "Yenile" : "Refresh", onAction: () => { const next = new URLSearchParams(location.search); next.set("fresh", "1"); navigate(`${location.pathname}?${next.toString()}`, { replace: true, preventScrollReset: true }); }, loading: revalidator.state !== "idle" }}>
           <BlockStack gap="100">
             <Text as="p">{truncated ? (isTurkish ? "Denetim, yapılandırılmış katalog limitine kadar en son güncellenen ürünleri gösteriyor. " : "The audit shows the most recently updated products up to the configured catalog limit. ") : ""}{isTurkish ? `Son tarama: ${formatScanTime(scannedAt)} · ${rows.length} ürün incelendi.` : `Last scan: ${formatScanTime(scannedAt)} · ${rows.length} products scanned.`}</Text>
             <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? "Bu özet mevcut denetim kapsamına aittir; daha geniş katalog için SEO Tools'u kullanabilirsiniz." : "This summary reflects the current audit scope; use SEO Tools for a broader catalog workflow."}</Text>
@@ -338,12 +317,12 @@ export default function SeoAuditPage() {
                 <Button onClick={selectCurrentPage}>{isTurkish ? "Bu sayfayı seç" : "Select this page"}</Button>
                 <Button onClick={selectFirstTen}>{isTurkish ? "İlk 10'u seç" : "Select first 10"}</Button>
                 {selectedRows.length ? <Button variant="plain" onClick={() => { setSelected(new Set()); setSelectionScope("none"); }}>{isTurkish ? "Seçimi temizle" : "Clear selection"}</Button> : null}
-                <Tooltip content={billing.isPro ? "Generate ALT text only for selected products with missing image ALT text." : "Each image uses one of your monthly Free plan generations."}>
+                <Tooltip content={billing.isPro ? L("Generate ALT text only for selected products with missing image ALT text.") : L("Each image uses one of your monthly Free plan generations.")}>
                   <span>
                     <Button onClick={() => submit("generate_missing_alt")} disabled={!selectedAltRows.length || !missingAltCount || fetcher.state !== "idle"}>{isTurkish ? "Eksik ALT üret" : "Generate missing ALT"}</Button>
                   </span>
                 </Tooltip>
-                <Tooltip content="Create SEO title and description drafts for the selected products.">
+                <Tooltip content={L("Create SEO title and description drafts for the selected products.")}>
                   <span>
                     <Button
                       variant="primary"
@@ -375,14 +354,14 @@ export default function SeoAuditPage() {
                   onChange={setIssueFilter}
                   options={[
                     { label: isTurkish ? "Tüm sorunlar" : "All issues", value: "all" },
-                    { label: "Meta title", value: "meta_title" },
-                    { label: "Meta description", value: "meta_description" },
+                    { label: L("Meta title"), value: "meta_title" },
+                    { label: L("Meta description"), value: "meta_description" },
                     { label: isTurkish ? "Tekrarlanan metadata" : "Duplicate metadata", value: "duplicate_metadata" },
                     { label: isTurkish ? "Eksik ALT" : "Missing ALT", value: "missing_alt" },
                   ]}
                 />
                 <Select
-                  label={isTurkish ? "Öncelik" : "Priority"}
+                  label={isTurkish ? "Öncelik" : L("Priority")}
                   labelInline
                   value={severityFilter}
                   onChange={setSeverityFilter}
@@ -411,7 +390,7 @@ export default function SeoAuditPage() {
                   <Text as="span" variant="bodySm" tone="subdued">{isTurkish ? "Aktif filtreler:" : "Active filters:"}</Text>
                   {productQuery ? <Button size="slim" onClick={() => setProductQuery("")}>{`${isTurkish ? "Arama" : "Search"}: ${productQuery} ×`}</Button> : null}
                   {issueFilter !== "all" ? <Button size="slim" onClick={() => setIssueFilter("all")}>{`${isTurkish ? "Sorun" : "Issue"}: ${issueFilter} ×`}</Button> : null}
-                  {severityFilter !== "all" ? <Button size="slim" onClick={() => setSeverityFilter("all")}>{`${isTurkish ? "Öncelik" : "Priority"}: ${severityFilter} ×`}</Button> : null}
+                  {severityFilter !== "all" ? <Button size="slim" onClick={() => setSeverityFilter("all")}>{`${isTurkish ? "Öncelik" : L("Priority")}: ${severityFilter} ×`}</Button> : null}
                   {gradeFilter !== "all" ? <Button size="slim" onClick={() => setGradeFilter("all")}>{`${isTurkish ? "Skor" : "Score"}: ${gradeFilter} ×`}</Button> : null}
                   <Button variant="plain" size="slim" onClick={() => { setProductQuery(""); setIssueFilter("all"); setSeverityFilter("all"); setGradeFilter("all"); }}>{isTurkish ? "Tümünü temizle" : "Clear all"}</Button>
                 </InlineStack>
@@ -427,18 +406,18 @@ export default function SeoAuditPage() {
               <Modal
                 open={showGenerateConfirm}
                 onClose={() => setShowGenerateConfirm(false)}
-                title="Review generation scope"
+                title={L("Review generation scope")}
                 primaryAction={{
-                  content: `Generate for ${selectedRows.length} product${selectedRows.length === 1 ? "" : "s"}`,
+                  content: L("Generate for {n} products", { n: selectedRows.length }),
                   onAction: () => { setShowGenerateConfirm(false); submit("generate_product_seo"); },
                   loading: fetcher.state !== "idle",
                 }}
-                secondaryActions={[{ content: "Cancel", onAction: () => setShowGenerateConfirm(false) }]}
+                secondaryActions={[{ content: L("Cancel"), onAction: () => setShowGenerateConfirm(false) }]}
               >
                 <Modal.Section>
                   <BlockStack gap="200">
                     <Text as="p">AI drafts will be created for {selectedRows.length} selected product{selectedRows.length === 1 ? "" : "s"}.</Text>
-                    <Text as="p" tone="subdued">The generated content is reviewed in Generation History before it is applied to Shopify.</Text>
+                    <Text as="p" tone="subdued">{L("The generated content is reviewed in Generation History before it is applied to Shopify.")}</Text>
                     {!billing.isPro ? <Text as="p" tone="warning">Free plan usage remaining after this action: {Math.max(0, freeRemaining - selectedRows.length)}.</Text> : null}
                   </BlockStack>
                 </Modal.Section>
@@ -464,7 +443,7 @@ export default function SeoAuditPage() {
                       if (issueFilter === "duplicate_metadata") return issue.key === "duplicate_title" || issue.key === "duplicate_description";
                       return issue.key === issueFilter;
                     })
-                    .map((issue, index) => <Tooltip key={`${issue.label}-${index}`} content={issueHelp(issue)}><span><Text as="p" tone={issue.severity === "critical" ? "critical" : "subdued"}>• {issue.label}</Text></span></Tooltip>) : <Text as="p" tone="success">No material SEO issues found.</Text>}
+                    .map((issue, index) => <Tooltip key={`${issue.label}-${index}`} content={issueHelp(issue)}><span><Text as="p" tone={issue.severity === "critical" ? "critical" : "subdued"}>• {issue.key === "missing_alt" ? L("{n} product images missing ALT text", { n: row.missingAlt }) : L(issue.label)}</Text></span></Tooltip>) : <Text as="p" tone="success">{L("No material SEO issues found.")}</Text>}
                   {expandedRows.has(row.id) ? <InlineStack gap="300" wrap>
                     <Text as="p" variant="bodySm" tone={row.metaTitle ? "subdued" : "critical"}>
                       Meta title: {row.metaTitle ? `${row.metaTitle.length}/60` : "missing"}
@@ -485,7 +464,7 @@ export default function SeoAuditPage() {
             title={isTurkish ? "Ürün bulunamadı" : "No products found"}
             description={isTurkish ? "Filtreleri temizleyin veya SEO Tools ekranından yeni bir işlem başlatın." : "Clear the filters or start a new action from SEO Tools."}
             primaryAction={{ content: isTurkish ? "Filtreleri temizle" : "Clear filters", onClick: () => { setProductQuery(""); setIssueFilter("all"); setSeverityFilter("all"); setGradeFilter("all"); } }}
-            secondaryAction={{ content: isTurkish ? "SEO Tools'u aç" : "Open SEO Tools", url: "/app/seo-tools" }}
+            secondaryAction={{ content: isTurkish ? "SEO Tools'u aç" : L("Open SEO Tools"), url: "/app/seo-tools" }}
           />}
           {filteredRows.length > pageSize ? (
             <Box padding="400">

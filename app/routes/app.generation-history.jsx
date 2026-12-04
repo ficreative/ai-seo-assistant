@@ -1,3 +1,4 @@
+import { useUiText } from "../ui-text.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Link,
@@ -295,6 +296,7 @@ function buildSearch(locationSearch, patch = {}) {
 
 /** ---------------- component ---------------- */
 export default function GenerationHistory() {
+  const L = useUiText();
   const outlet = useOutlet();
   const isChildRoute = Boolean(outlet);
   const data = useLoaderData();
@@ -435,27 +437,27 @@ export default function GenerationHistory() {
     if (effectiveMeta?.status) {
       out.push({
         key: "status",
-        label: `Status: ${statusLabel(effectiveMeta.status)}`,
+        label: `${L("Status:")} ${L(statusLabel(effectiveMeta.status))}`,
         onRemove: () => navigate(`${location.pathname}${buildSearch(location.search, { status: "" })}`),
       });
     }
     if (effectiveMeta?.phase) {
       out.push({
         key: "phase",
-        label: `Phase: ${phaseLabel(effectiveMeta.phase)}`,
+        label: `${L("Phase:")} ${L(phaseLabel(effectiveMeta.phase))}`,
         onRemove: () => navigate(`${location.pathname}${buildSearch(location.search, { phase: "" })}`),
       });
     }
     if (effectiveMeta?.jobType) {
       out.push({
         key: "jobType",
-        label: `Type: ${jobTypeLabel(effectiveMeta.jobType)}`,
+        label: `${L("Type:")} ${L(jobTypeLabel(effectiveMeta.jobType))}`,
         onRemove: () => navigate(`${location.pathname}${buildSearch(location.search, { jobType: "" })}`),
       });
     }
 
     if (effectiveMeta?.dateRange) {
-      const labels = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
+      const labels = { today: L("Today"), "7d": L("Last 7 days"), "30d": L("Last 30 days") };
       out.push({
         key: "dateRange",
         label: `Date: ${labels[effectiveMeta.dateRange] || effectiveMeta.dateRange}`,
@@ -485,18 +487,18 @@ export default function GenerationHistory() {
     return [
       {
         key: "status",
-        label: "Status",
+        label: L("Status"),
         filter: (
           <ChoiceList
-            title="Status"
+            title={L("Status")}
             titleHidden
             choices={[
-              { label: "All", value: "" },
-              { label: "Queued", value: "queued" },
-              { label: "Running", value: "running" },
-              { label: "Success", value: "success" },
-              { label: "Failed", value: "failed" },
-              { label: "Cancelled", value: "cancelled" },
+              { label: L("All"), value: "" },
+              { label: L("Queued"), value: "queued" },
+              { label: L("Running"), value: "running" },
+              { label: L("Success"), value: "success" },
+              { label: L("Failed"), value: "failed" },
+              { label: L("Cancelled"), value: "cancelled" },
             ]}
             selected={[String(effectiveMeta?.status || "")]}
             onChange={(selected) => {
@@ -509,17 +511,17 @@ export default function GenerationHistory() {
       },
       {
         key: "phase",
-        label: "Phase",
+        label: L("Phase"),
         filter: (
           <ChoiceList
-            title="Phase"
+            title={L("Phase")}
             titleHidden
             choices={[
-              { label: "All", value: "" },
-              { label: "Generating", value: "generating" },
-              { label: "Generated", value: "generated" },
-              { label: "Publishing", value: "publishing" },
-              { label: "Published", value: "published" },
+              { label: L("All"), value: "" },
+              { label: L("Generating"), value: "generating" },
+              { label: L("Generated"), value: "generated" },
+              { label: L("Publishing"), value: "publishing" },
+              { label: L("Published"), value: "published" },
             ]}
             selected={[String(effectiveMeta?.phase || "")]}
             onChange={(selected) => {
@@ -531,19 +533,19 @@ export default function GenerationHistory() {
       },
       {
         key: "jobType",
-        label: "Type",
+        label: L("Type"),
         filter: (
           <ChoiceList
-            title="Type"
+            title={L("Type")}
             titleHidden
             choices={[
-              { label: "All", value: "" },
-              { label: "Product SEO", value: "PRODUCT_SEO" },
-              { label: "Alt Text (Images)", value: "ALT_TEXT_IMAGES" },
-              { label: "Blog Meta", value: "BLOG_META" },
-              { label: "Blog SEO Meta", value: "BLOG_SEO_META" },
-              { label: "Collection SEO", value: "COLLECTION_SEO" },
-              { label: "Page SEO", value: "PAGE_SEO" },
+              { label: L("All"), value: "" },
+              { label: L("Product SEO"), value: "PRODUCT_SEO" },
+              { label: L("Alt Text (Images)"), value: "ALT_TEXT_IMAGES" },
+              { label: L("Blog Meta"), value: "BLOG_META" },
+              { label: L("Blog SEO Meta"), value: "BLOG_SEO_META" },
+              { label: L("Collection SEO"), value: "COLLECTION_SEO" },
+              { label: L("Page SEO"), value: "PAGE_SEO" },
             ]}
             selected={[String(effectiveMeta?.jobType || "")]}
             onChange={(selected) => {
@@ -555,16 +557,16 @@ export default function GenerationHistory() {
       },
       {
         key: "dateRange",
-        label: "Date",
+        label: L("Date"),
         filter: (
           <ChoiceList
-            title="Date"
+            title={L("Date")}
             titleHidden
             choices={[
-              { label: "All time", value: "" },
-              { label: "Today", value: "today" },
-              { label: "Last 7 days", value: "7d" },
-              { label: "Last 30 days", value: "30d" },
+              { label: L("All time"), value: "" },
+              { label: L("Today"), value: "today" },
+              { label: L("Last 7 days"), value: "7d" },
+              { label: L("Last 30 days"), value: "30d" },
             ]}
             selected={[String(effectiveMeta?.dateRange || "")]}
             onChange={(selected) => {
@@ -576,15 +578,15 @@ export default function GenerationHistory() {
       },
       {
         key: "plan",
-        label: "Plan",
+        label: L("Plan"),
         filter: (
           <ChoiceList
-            title="Plan"
+            title={L("Plan")}
             titleHidden
             choices={[
-              { label: "All plans", value: "" },
-              { label: "Free", value: "free" },
-              { label: "Pro", value: "pro" },
+              { label: L("All plans"), value: "" },
+              { label: L("Free"), value: "free" },
+              { label: L("Pro"), value: "pro" },
             ]}
             selected={[String(effectiveMeta?.plan || "") ]}
             onChange={(selected) => {
@@ -596,17 +598,17 @@ export default function GenerationHistory() {
       },
       {
         key: "errorType",
-        label: "Error type",
+        label: L("Error type"),
         filter: (
           <ChoiceList
-            title="Error type"
+            title={L("Error type")}
             titleHidden
             choices={[
-              { label: "All errors", value: "" },
-              { label: "Any error", value: "any" },
-              { label: "Network", value: "network" },
-              { label: "Billing / limit", value: "billing" },
-              { label: "Validation", value: "validation" },
+              { label: L("All errors"), value: "" },
+              { label: L("Any error"), value: "any" },
+              { label: L("Network"), value: "network" },
+              { label: L("Billing / limit"), value: "billing" },
+              { label: L("Validation"), value: "validation" },
             ]}
             selected={[String(effectiveMeta?.errorType || "") ]}
             onChange={(selected) => {
@@ -621,12 +623,12 @@ export default function GenerationHistory() {
 
   const sortOptions = useMemo(() => {
     return [
-      { label: "Newest", value: "createdAt_desc" },
-      { label: "Oldest", value: "createdAt_asc" },
-      { label: "Status (A→Z)", value: "status_asc" },
-      { label: "Status (Z→A)", value: "status_desc" },
-      { label: "Phase (A→Z)", value: "phase_asc" },
-      { label: "Phase (Z→A)", value: "phase_desc" },
+      { label: L("Newest"), value: "createdAt_desc" },
+      { label: L("Oldest"), value: "createdAt_asc" },
+      { label: L("Status (A→Z)"), value: "status_asc" },
+      { label: L("Status (Z→A)"), value: "status_desc" },
+      { label: L("Phase (A→Z)"), value: "phase_asc" },
+      { label: L("Phase (Z→A)"), value: "phase_desc" },
     ];
   }, []);
 
@@ -681,15 +683,15 @@ export default function GenerationHistory() {
         </IndexTable.Cell>
 
         <IndexTable.Cell>
-          <Badge tone="subdued">{jobTypeLabel(job.jobType)}</Badge>
+          <Badge tone="subdued">{L(jobTypeLabel(job.jobType))}</Badge>
         </IndexTable.Cell>
 
         <IndexTable.Cell>
-          <Badge tone="subdued">{phaseLabel(job.phase)}</Badge>
+          <Badge tone="subdued">{L(phaseLabel(job.phase))}</Badge>
         </IndexTable.Cell>
 
         <IndexTable.Cell>
-          <Badge tone={tone}>{statusLabel(job.status)}</Badge>
+          <Badge tone={tone}>{L(statusLabel(job.status))}</Badge>
         </IndexTable.Cell>
 
         <IndexTable.Cell>
@@ -745,7 +747,7 @@ export default function GenerationHistory() {
                     actionFetcher.submit({ _action: "cancel_job", jobId: job.id }, { method: "post" });
                   }}
                 >
-                    {isTurkish ? "İptal et" : "Cancel"}
+                    {isTurkish ? "İptal et" : L("Cancel")}
                 </Button>
               ) : null}
             </InlineStack>
@@ -795,7 +797,7 @@ export default function GenerationHistory() {
                     variant="secondary"
                     onClick={() => {
                       const ok = typeof window !== "undefined" && window.confirm(
-                        "Clear all history? This will delete all jobs for this store."
+                        L("Clear all history? This will delete all jobs for this store.")
                       );
                       if (!ok) return;
                       setLastActionKey("clear_history");
@@ -823,7 +825,7 @@ export default function GenerationHistory() {
 
               <InlineGrid columns={{ xs: 2, sm: 5 }} gap="200">
                 {["running", "queued", "success", "failed", "cancelled"].map((key) => {
-                  const labels = isTurkish ? { running: "Çalışıyor", queued: "Kuyrukta", success: "Tamamlandı", failed: "Başarısız", cancelled: "İptal" } : { running: "Running", queued: "Queued", success: "Completed", failed: "Failed", cancelled: "Cancelled" };
+                  const labels = isTurkish ? { running: "Çalışıyor", queued: "Kuyrukta", success: "Tamamlandı", failed: "Başarısız", cancelled: "İptal" } : { running: L("Running"), queued: L("Queued"), success: "Completed", failed: L("Failed"), cancelled: L("Cancelled") };
                   const tones = { running: "info", queued: "attention", success: "success", failed: "critical", cancelled: "subdued" };
                   return <Button key={key} variant="tertiary" onClick={() => navigate(`${location.pathname}${buildSearch(location.search, { status: key })}`)}><InlineStack gap="100" blockAlign="center"><Badge tone={tones[key]}>{statusCounts[key] || 0}</Badge><Text as="span" variant="bodySm">{labels[key]}</Text></InlineStack></Button>;
                 })}
@@ -847,7 +849,7 @@ export default function GenerationHistory() {
                   navigate(`${location.pathname}${buildSearch(location.search, { sort: v })}`);
                 }}
                 tabs={[
-                  { id: "all", content: isTurkish ? "Tümü" : "All", isLocked: true },
+                  { id: "all", content: isTurkish ? "Tümü" : L("All"), isLocked: true },
                 ]}
                 selected={0}
                 onSelect={() => {}}
@@ -860,9 +862,9 @@ export default function GenerationHistory() {
                 itemCount={rows.length}
                 headings={[
                   { title: isTurkish ? "Oluşturulma" : "Created" },
-                  { title: isTurkish ? "İş türü" : "Type" },
-                  { title: isTurkish ? "Aşama" : "Phase" },
-                  { title: isTurkish ? "Durum" : "Status" },
+                  { title: isTurkish ? "İş türü" : L("Type") },
+                  { title: isTurkish ? "Aşama" : L("Phase") },
+                  { title: isTurkish ? "Durum" : L("Status") },
                   { title: isTurkish ? "İlerleme" : "Progress" },
                   { title: "" },
                 ]}
@@ -901,6 +903,7 @@ export default function GenerationHistory() {
 
 /** ---------------- route ErrorBoundary ---------------- */
 export function ErrorBoundary() {
+  const L = useUiText();
   const err = useRouteError();
   // eslint-disable-next-line no-console
   console.error("Generation History ErrorBoundary:", err);
@@ -914,8 +917,8 @@ export function ErrorBoundary() {
     return boundary.error(err);
   }
 
-  let bannerTitle = "Something went wrong";
-  let message = "Unknown error";
+  let bannerTitle = L("Something went wrong");
+  let message = L("Unknown error");
 
   if (isRouteErrorResponse(err)) {
     bannerTitle = `Error ${err.status}`;
@@ -926,5 +929,5 @@ export function ErrorBoundary() {
     message = String(err);
   }
 
-  return <Page title="Generation History" fullWidth><ErrorState title={bannerTitle} message={message} retryAction={{ content: "Try again", onClick: () => window.location.reload() }} helpAction={{ content: "Open support", url: "/app/support" }} /></Page>;
+  return <Page title={L("Generation History")} fullWidth><ErrorState title={bannerTitle} message={message} retryAction={{ content: L("Try again"), onClick: () => window.location.reload() }} helpAction={{ content: L("Open support"), url: "/app/support" }} /></Page>;
 }

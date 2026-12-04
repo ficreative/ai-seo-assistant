@@ -1,3 +1,4 @@
+import { useUiText } from "../ui-text.js";
 import { useLoaderData, useLocation, useRouteError, isRouteErrorResponse } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import {
@@ -151,6 +152,7 @@ function DashboardCard({ children }) {
 }
 
 export default function Onboarding() {
+  const L = useUiText();
   const { settings, billing, stats } = useLoaderData();
   const location = useLocation();
   const t = createTranslator(localeFromSearch(location.search));
@@ -166,9 +168,9 @@ export default function Onboarding() {
   };
 
   const missingSettings = [
-    !settings?.brandName ? "Brand name" : null,
-    !settings?.targetKeyword ? "Target keyword" : null,
-    !settings?.language ? "Output language" : null,
+    !settings?.brandName ? L("Brand name") : null,
+    !settings?.targetKeyword ? L("Target keyword") : null,
+    !settings?.language ? L("Output language") : null,
   ].filter(Boolean);
   const isConfigured = missingSettings.length === 0;
   const outputLanguage = resolveOutputLanguage({ settings, adminLocale: new URLSearchParams(location.search).get("locale") });
@@ -346,7 +348,7 @@ export default function Onboarding() {
                                       : "info"
                                 }
                               >
-                                {s.done ? (isTurkish ? "Tamamlandı" : "Done") : locked ? "Pro" : nextStep?.key === s.key ? (isTurkish ? "Sıradaki" : "Next") : (isTurkish ? "Bekliyor" : "Todo")}
+                                {s.done ? (isTurkish ? "Tamamlandı" : "Done") : locked ? L("Pro") : nextStep?.key === s.key ? (isTurkish ? "Sıradaki" : "Next") : (isTurkish ? "Bekliyor" : "Todo")}
                               </Badge>
 
                               <BlockStack gap="050">
@@ -362,7 +364,7 @@ export default function Onboarding() {
                             url={withSearch(s.href)}
                             variant={s.done ? "secondary" : "primary"}
                           >
-                            {s.done ? (isTurkish ? "Aç" : "Open") : locked ? (isTurkish ? "Yükselt" : "Upgrade") : (isTurkish ? "Başlat" : "Start")}
+                            {s.done ? (isTurkish ? "Aç" : "Open") : locked ? (isTurkish ? "Yükselt" : L("Upgrade")) : (isTurkish ? "Başlat" : "Start")}
                           </Button>
                         </InlineStack>
                       </div>
@@ -380,10 +382,10 @@ export default function Onboarding() {
               </Text>
 
               <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
-                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Ürün SEO'su" : "Product SEO"}</Text><Text as="p" variant="bodySm" tone="subdued">{catalogProducts} {isTurkish ? "ürün tarandı" : "products scanned"}</Text><Button variant="primary" url={withSearch("/app/seo-tools?tab=products")}>{isTurkish ? "Ürünler için üret" : "Generate for products"}</Button></BlockStack></Box>
-                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Görsel ALT" : "Image ALT"}</Text><Text as="p" variant="bodySm" tone="subdued">{missingAltImages} {isTurkish ? "eksik görsel" : "images missing ALT"}</Text><Button disabled={missingAltImages === 0} url={withSearch("/app/seo-tools?tab=images")}>{isTurkish ? "ALT üret" : "Generate ALT"}</Button></BlockStack></Box>
-                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Blog SEO" : "Blog SEO"}</Text><Text as="p" variant="bodySm" tone="subdued">{stats?.blogJobs || 0} {isTurkish ? "blog üretimi" : "blog jobs"}</Text><Button disabled={!isProPlan} url={withSearch("/app/seo-tools?tab=articles")}>{isTurkish ? "Blog için üret" : "Generate for blog"}</Button></BlockStack></Box>
-                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Üretim geçmişi" : "Generation history"}</Text><Text as="p" variant="bodySm" tone="subdued">{stats?.totalJobs || 0} {isTurkish ? "iş kaydı" : "jobs recorded"}</Text><Button url={withSearch("/app/generation-history")}>{isTurkish ? "Geçmişi görüntüle" : "View history"}</Button></BlockStack></Box>
+                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Ürün SEO'su" : L("Product SEO")}</Text><Text as="p" variant="bodySm" tone="subdued">{catalogProducts} {isTurkish ? "ürün tarandı" : "products scanned"}</Text><Button variant="primary" url={withSearch("/app/seo-tools?tab=products")}>{isTurkish ? "Ürünler için üret" : "Generate for products"}</Button></BlockStack></Box>
+                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Görsel ALT" : L("Image ALT")}</Text><Text as="p" variant="bodySm" tone="subdued">{missingAltImages} {isTurkish ? "eksik görsel" : "images missing ALT"}</Text><Button disabled={missingAltImages === 0} url={withSearch("/app/seo-tools?tab=images")}>{isTurkish ? "ALT üret" : "Generate ALT"}</Button></BlockStack></Box>
+                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? L("Blog SEO") : L("Blog SEO")}</Text><Text as="p" variant="bodySm" tone="subdued">{stats?.blogJobs || 0} {isTurkish ? "blog üretimi" : "blog jobs"}</Text><Button disabled={!isProPlan} url={withSearch("/app/seo-tools?tab=articles")}>{isTurkish ? "Blog için üret" : "Generate for blog"}</Button></BlockStack></Box>
+                <Box padding="300" background="bg-surface-secondary" borderRadius="200"><BlockStack gap="200"><Text as="p" fontWeight="semibold">{isTurkish ? "Üretim geçmişi" : L("Generation history")}</Text><Text as="p" variant="bodySm" tone="subdued">{stats?.totalJobs || 0} {isTurkish ? "iş kaydı" : "jobs recorded"}</Text><Button url={withSearch("/app/generation-history")}>{isTurkish ? "Geçmişi görüntüle" : "View history"}</Button></BlockStack></Box>
               </InlineGrid>
 
               <Banner tone="info" title={isTurkish ? "Güvenli başlangıç" : "Safe first run"}>
@@ -416,7 +418,7 @@ export default function Onboarding() {
                   tone="info"
                   title={isTurkish ? "Free plan limitleri" : "Free plan limits"}
                   action={{
-                    content: isTurkish ? "Pro'ya yükselt" : "Upgrade to Pro",
+                    content: isTurkish ? "Pro'ya yükselt" : L("Upgrade to Pro"),
                     url: withSearch("/app/billing"),
                   }}
                 >
@@ -446,7 +448,7 @@ export default function Onboarding() {
                     </Text>
 
                     <Text as="p" variant="bodySm" tone="subdued">
-                      Plan: <b>{billing?.planKey || "Pro"}</b>
+                      {L("Plan:")} <b>{billing?.planKey || L("Pro")}</b>
                     </Text>
                   </BlockStack>
                 </Banner>
@@ -508,10 +510,10 @@ export default function Onboarding() {
               <InlineStack gap="200" wrap>
                 <Button url={withSearch("/app/seo-tools")}>{isTurkish ? "SEO araçları" : "SEO Tools"}</Button>
                 <Button url={withSearch("/app/generation-history")}>
-                  {isTurkish ? "Üretim geçmişi" : "Generation History"}
+                  {isTurkish ? "Üretim geçmişi" : L("Generation History")}
                 </Button>
-                <Button url={withSearch("/app/settings")}>{isTurkish ? "Ayarlar" : "Settings"}</Button>
-                <Button url={withSearch("/app/billing")}>{isTurkish ? "Faturalandırma" : "Billing"}</Button>
+                <Button url={withSearch("/app/settings")}>{isTurkish ? "Ayarlar" : L("Settings")}</Button>
+                <Button url={withSearch("/app/billing")}>{isTurkish ? "Faturalandırma" : L("Billing")}</Button>
               </InlineStack>
 
               {!isConfigured ? (
@@ -529,6 +531,7 @@ export default function Onboarding() {
 export const headers = (headersArgs) => boundary.headers(headersArgs);
 
 export function ErrorBoundary() {
+  const L = useUiText();
   const err = useRouteError();
   const message = isRouteErrorResponse(err)
     ? (err.data || err.statusText)
@@ -536,13 +539,13 @@ export function ErrorBoundary() {
       ? err.message
       : String(err);
   return (
-    <Page fullWidth title="Get started">
+    <Page fullWidth title={L("Get started")}>
       <ErrorState
         locale="en"
-        title="Unable to open Get started"
+        title={L("Unable to open Get started")}
         message={message}
-        retryAction={{ content: "Try again", onAction: () => window.location.reload() }}
-        helpAction={{ content: "Open dashboard", url: "/app" }}
+        retryAction={{ content: L("Try again"), onAction: () => window.location.reload() }}
+        helpAction={{ content: L("Open dashboard"), url: "/app" }}
       />
     </Page>
   );

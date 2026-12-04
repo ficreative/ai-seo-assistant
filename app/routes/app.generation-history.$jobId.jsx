@@ -1,4 +1,5 @@
 // app/routes/app.generation-history.$jobId.jsx
+import { useUiText } from "../ui-text.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useFetcher,
@@ -1083,6 +1084,9 @@ function computeImageBadge({ draftAlt, currentAlt, publishStatus, dbPublishedAt 
 
 /** ---------------- component ---------------- */
 export default function GenerationDetails() {
+  const L = useUiText();
+  // Model, tokens, attempts and job ids help support, not merchants: hidden until asked for.
+  const [showTech, setShowTech] = useState(false);
   const { jobId } = useParams();
   hookupJobIdGuard(jobId);
 
@@ -1145,22 +1149,22 @@ export default function GenerationDetails() {
 
       const msg =
         d.intent === "save_draft_selected"
-          ? "Draft saved"
+          ? L("Draft saved")
           : d.intent === "publish_selected"
-            ? `Apply queued (${Number(d.queued || 0)})${Number(d.skipped || 0) ? `, skipped (${Number(d.skipped || 0)} no changes)` : ""}`
+            ? L("Apply queued ({n})", { n: Number(d.queued || 0) }) + (Number(d.skipped || 0) ? L(", {n} skipped (no changes)", { n: Number(d.skipped || 0) }) : "")
           : d.intent === "regenerate_selected"
-            ? "Regenerate queued (new job)"
+            ? L("Regenerate queued (new job)")
             : d.intent === "regenerate_failed"
-              ? "Regenerate failed queued (new job)"
+              ? L("Regenerate failed queued (new job)")
           : d.intent === "retry_failed_publish"
-            ? `Retry queued (${Number(d.retried || 0)})`
+            ? L("Retry queued ({n})", { n: Number(d.retried || 0) })
             : d.intent === "retry_failed_generate"
-              ? `Retry queued (${Number(d.retried || 0)})`
+              ? L("Retry queued ({n})", { n: Number(d.retried || 0) })
               : d.intent === "retry_job_publish"
-                ? "Retry apply queued"
+                ? L("Retry apply queued")
                 : d.intent === "retry_job_generate"
-                  ? "Retry generate queued"
-              : "Action queued";
+                  ? L("Retry generate queued")
+              : L("Action queued");
 
       setToast({ content: msg, error: false });
 
@@ -1600,7 +1604,7 @@ export default function GenerationDetails() {
   useEffect(() => {
     if (genDone && !genDoneToastRef.current) {
       genDoneToastRef.current = true;
-      const msg = genFailed > 0 ? `Generation finished: ${genOk}/${total} succeeded, ${genFailed} failed` : `Generation finished: ${genOk}/${total} succeeded`;
+      const msg = genFailed > 0 ? L("Generation finished: {ok}/{total} succeeded, {failed} failed", { ok: genOk, total, failed: genFailed }) : L("Generation finished: {ok}/{total} succeeded", { ok: genOk, total });
       setToast({ content: msg, error: genFailed > 0 });
     }
   }, [genDone, genOk, genFailed, total]);
@@ -1608,7 +1612,7 @@ export default function GenerationDetails() {
   useEffect(() => {
     if (pubDone && !pubDoneToastRef.current) {
       pubDoneToastRef.current = true;
-      const msg = pubFailed > 0 ? `Apply finished: ${pubOk}/${publishTotal} succeeded, ${pubFailed} failed` : `Apply finished: ${pubOk}/${publishTotal} succeeded`;
+      const msg = pubFailed > 0 ? L("Apply finished: {ok}/{total} succeeded, {failed} failed", { ok: pubOk, total: publishTotal, failed: pubFailed }) : L("Apply finished: {ok}/{total} succeeded", { ok: pubOk, total: publishTotal });
       setToast({ content: msg, error: pubFailed > 0 });
     }
   }, [pubDone, pubOk, pubFailed, publishTotal]);
@@ -1640,11 +1644,11 @@ export default function GenerationDetails() {
   }, [jobId, showFailedOnly]);
 
   const timelineSteps = [
-    { key: "queued", label: "Queued", done: true, active: status === "queued" },
-    { key: "generating", label: "Generating", done: genDone, active: isGeneratingPhase },
-    { key: "generated", label: "Generated", done: genDone, active: phase === "generated" },
-    { key: "publishing", label: "Publishing", done: pubDone, active: isPublishingPhase },
-    { key: "published", label: "Published", done: phase === "published", active: phase === "published" },
+    { key: "queued", label: L("Queued"), done: true, active: status === "queued" },
+    { key: "generating", label: L("Generating"), done: genDone, active: isGeneratingPhase },
+    { key: "generated", label: L("Generated"), done: genDone, active: phase === "generated" },
+    { key: "publishing", label: L("Publishing"), done: pubDone, active: isPublishingPhase },
+    { key: "published", label: L("Published"), done: phase === "published", active: phase === "published" },
   ];
 
   const progressText = useMemo(() => {
@@ -1653,13 +1657,13 @@ export default function GenerationDetails() {
 
     if (phase === "publishing" || phase === "published") {
       const processed = Number(job?.publishOkCount ?? 0) + Number(job?.publishFailedCount ?? 0);
-      if (phase === "publishing") return `${processed}/${publishTotal} Published`;
-      return `${publishTotal}/${publishTotal} Published`;
+      if (phase === "publishing") return L("{done}/{total} published", { done: processed, total: publishTotal });
+      return L("{done}/{total} published", { done: publishTotal, total: publishTotal });
     }
 
     const processed = Number(job?.okCount ?? 0) + Number(job?.failedCount ?? 0);
-    if (phase === "generating") return `${processed}/${total} Generated`;
-    return `${total}/${total} Generated`;
+    if (phase === "generating") return L("{done}/{total} generated", { done: processed, total });
+    return L("{done}/{total} generated", { done: total, total });
   }, [job, items.length, phase, publishTotal]);
 
   const topStatusBar = useMemo(() => {
@@ -1667,7 +1671,7 @@ export default function GenerationDetails() {
 
     if (phase === "publishing") {
       return (
-        <Banner tone="info" title="Publishing in progress">
+        <Banner tone="info" title={L("Publishing in progress")}>
           <Text as="p" variant="bodyMd">
             {progressText}
           </Text>
@@ -1677,9 +1681,9 @@ export default function GenerationDetails() {
 
     if (status === "failed") {
       return (
-        <Banner tone="critical" title="Job failed">
+        <Banner tone="critical" title={L("Job failed")}>
           <Text as="p" variant="bodyMd">
-            Please check logs and try again.
+            {L("Please check logs and try again.")}
           </Text>
         </Banner>
       );
@@ -1691,7 +1695,7 @@ export default function GenerationDetails() {
   if (loading) {
     return (
       <Frame>
-        <Page title="Generation Details" fullWidth>
+        <Page title={L("Generation Details")} fullWidth>
           <Layout>
             <Layout.Section>
               <Card>
@@ -1699,7 +1703,7 @@ export default function GenerationDetails() {
                   <InlineStack gap="200" blockAlign="center">
                     <Spinner size="small" />
                     <Text as="span" variant="bodyMd">
-                      Loading…
+                      {L("Loading…")}
                     </Text>
                   </InlineStack>
                 </Box>
@@ -1717,10 +1721,9 @@ export default function GenerationDetails() {
         <Toast content={toast.content} error={toast.error} onDismiss={() => setToast(null)} />
       ) : null}
       <Page
-        title="Generation Details"
-        subtitle={`Job: #${jobId || ""}`}
+        title={L("Generation Details")}
         backAction={{
-          content: "Back",
+          content: L("Back"),
           onAction: () => navigate(`/app/generation-history${backSearch}`),
         }}
         fullWidth
@@ -1729,24 +1732,27 @@ export default function GenerationDetails() {
           <Box padding="300" background="bg-surface" borderRadius="200" shadow="300" style={{ position: "sticky", top: 0, zIndex: 3 }}>
             <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
               <InlineStack gap="200" blockAlign="center">
-                <Text as="span" fontWeight="semibold">{isImageJob ? "Image ALT" : job?.jobType === "COLLECTION_SEO" ? "Collection SEO" : job?.jobType === "PAGE_SEO" ? "Page SEO" : isBlogJob ? "Blog SEO" : "Product SEO"}</Text>
-                <Badge tone={status === "success" ? "success" : status === "failed" ? "critical" : status === "running" ? "info" : "attention"}>{status || "queued"}</Badge>
-                <Text as="span" variant="bodySm" tone="subdued">Job #{jobId}</Text>
+                <Text as="span" fontWeight="semibold">{isImageJob ? L("Image ALT") : job?.jobType === "COLLECTION_SEO" ? L("Collection SEO") : job?.jobType === "PAGE_SEO" ? L("Page SEO") : isBlogJob ? L("Blog SEO") : L("Product SEO")}</Text>
+                <Badge tone={status === "success" ? "success" : status === "failed" ? "critical" : status === "running" ? "info" : "attention"}>{L({ queued: "Queued", running: "Running", success: "Success", failed: "Failed", cancelled: "Cancelled" }[status || "queued"] || String(status))}</Badge>
+                {showTech ? <Text as="span" variant="bodySm" tone="subdued">Job #{jobId}</Text> : null}
               </InlineStack>
-              <Button size="slim" onClick={() => navigate(`/app/generation-history${backSearch}`)}>{"← History"}</Button>
+              <InlineStack gap="200">
+                <Button size="slim" variant="plain" onClick={() => setShowTech((value) => !value)}>{showTech ? L("Hide technical details") : L("Technical details")}</Button>
+                <Button size="slim" onClick={() => navigate(`/app/generation-history${backSearch}`)}>{`← ${L("Generation History")}`}</Button>
+              </InlineStack>
             </InlineStack>
           </Box>
           {topStatusBar}
 
           <Card>
             <BlockStack gap="300">
-              <Text as="h2" variant="headingMd">Progress timeline</Text>
+              <Text as="h2" variant="headingMd">{L("Progress timeline")}</Text>
               <InlineStack gap="300" wrap>
                 <Text as="p" variant="bodySm" tone="subdued">Generation: {genOk}/{total}</Text>
                 {(phase === "publishing" || phase === "published") ? <Text as="p" variant="bodySm" tone="subdued">Publish: {pubOk}/{publishTotal}</Text> : null}
                 {genFailed || pubFailed ? <Badge tone="critical">{genFailed + pubFailed} failed</Badge> : null}
               </InlineStack>
-              <ProgressBar progress={phase === "publishing" || phase === "published" ? Math.round((pubProcessed / Math.max(1, publishTotal)) * 100) : Math.round((genProcessed / Math.max(1, total)) * 100)} accessibilityLabel="Job progress" />
+              <ProgressBar progress={phase === "publishing" || phase === "published" ? Math.round((pubProcessed / Math.max(1, publishTotal)) * 100) : Math.round((genProcessed / Math.max(1, total)) * 100)} accessibilityLabel={L("Job progress")} />
               <InlineStack gap="200" blockAlign="center" wrap>
                 {timelineSteps.map((step, index) => (
                   <React.Fragment key={step.key}>
@@ -1754,7 +1760,7 @@ export default function GenerationDetails() {
                       <Badge tone={step.done ? "success" : step.active ? "info" : "subdued"}>
                         {step.done ? "✓" : index + 1}
                       </Badge>
-                      <Text as="span" variant="bodySm" tone={step.active || step.done ? "base" : "subdued"}>{step.label}</Text>
+                      <Text as="span" variant="bodySm" tone={step.active || step.done ? "base" : "subdued"}>{L(step.label)}</Text>
                     </BlockStack>
                     {index < timelineSteps.length - 1 ? <Text as="span" tone="subdued">→</Text> : null}
                   </React.Fragment>
@@ -1763,13 +1769,13 @@ export default function GenerationDetails() {
             </BlockStack>
           </Card>
 
-          {(job?.aiModel || job?.promptVersion) ? (
+          {showTech && (job?.aiModel || job?.promptVersion) ? (
             <Card>
               <InlineStack gap="400" wrap>
-                <Text as="p" variant="bodySm"><strong>AI model:</strong> {job.aiModel || "—"}</Text>
-                <Text as="p" variant="bodySm"><strong>Prompt:</strong> {job.promptVersion || "—"}</Text>
-                <Text as="p" variant="bodySm"><strong>Tokens:</strong> {Number(job.inputTokens || 0).toLocaleString()} in / {Number(job.outputTokens || 0).toLocaleString()} out</Text>
-                {Number(job.visionInputCount || 0) > 0 ? <Text as="p" variant="bodySm"><strong>Images analyzed:</strong> {Number(job.visionInputCount)}</Text> : null}
+                <Text as="p" variant="bodySm"><strong>{L("AI model:")}</strong> {job.aiModel || "—"}</Text>
+                <Text as="p" variant="bodySm"><strong>{L("Prompt:")}</strong> {job.promptVersion || "—"}</Text>
+                <Text as="p" variant="bodySm"><strong>{L("Tokens:")}</strong> {Number(job.inputTokens || 0).toLocaleString()} in / {Number(job.outputTokens || 0).toLocaleString()} out</Text>
+                {Number(job.visionInputCount || 0) > 0 ? <Text as="p" variant="bodySm"><strong>{L("Images analyzed:")}</strong> {Number(job.visionInputCount)}</Text> : null}
               </InlineStack>
             </Card>
           ) : null}
@@ -1777,22 +1783,22 @@ export default function GenerationDetails() {
           {isStuck ? (
             <Banner
               tone="critical"
-              title="Job seems stuck"
+              title={L("Job seems stuck")}
               action={
                 isPublishingPhase
-                  ? { content: "Retry apply", onAction: () => retryWholeJob("publish") }
+                  ? { content: L("Retry apply"), onAction: () => retryWholeJob("publish") }
                   : isGeneratingPhase
-                    ? { content: "Retry generate", onAction: () => retryWholeJob("generate") }
-                    : { content: "Retry", onAction: () => retryWholeJob("generate") }
+                    ? { content: L("Retry generate"), onAction: () => retryWholeJob("generate") }
+                    : { content: L("Retry"), onAction: () => retryWholeJob("generate") }
               }
               secondaryAction={{
-                content: "Export debug report",
+                content: L("Export debug report"),
                 url: `/app/debug-report/${encodeURIComponent(String(jobId || "").trim())}`,
                 external: true,
               }}
             >
               <Text as="p" variant="bodyMd">
-                We couldn't detect progress for a while. Retrying will resume from where it stopped.
+                {L("We couldn't detect progress for a while. Retrying will resume from where it stopped.")}
               </Text>
               {job?.lastError ? (
                 <Text as="p" tone="subdued" variant="bodySm">
@@ -1811,15 +1817,15 @@ export default function GenerationDetails() {
                 ? "warning"
                 : "success"
           }
-          title="Summary"
+          title={L("Summary")}
         >
           <BlockStack gap="200">
             <Text as="p" variant="bodyMd">
-              {`Generation: ${genOk}/${total} succeeded, ${genFailed} failed`}
+              {L("Generation: {ok}/{total} succeeded, {failed} failed", { ok: genOk, total, failed: genFailed })}
             </Text>
             {(phase === "publishing" || phase === "published") ? (
               <Text as="p" variant="bodyMd">
-                {`Apply: ${pubOk}/${publishTotal} succeeded, ${pubFailed} failed`}
+                {L("Publish: {ok}/{total} succeeded, {failed} failed", { ok: pubOk, total: publishTotal, failed: pubFailed })}
               </Text>
             ) : null}
 
@@ -1829,7 +1835,7 @@ export default function GenerationDetails() {
                 onClick={() => setShowFailedOnly((v) => !v)}
                 disabled={items.length === 0}
               >
-                {showFailedOnly ? "Show all items" : "Show failed only"}
+                {showFailedOnly ? L("Show all items") : L("Show failed only")}
               </Button>
 
               {genFailed > 0 ? (
@@ -1838,7 +1844,7 @@ export default function GenerationDetails() {
                   onClick={() => retryFailedGenerate(false)}
                   disabled={actionFetcher.state !== "idle"}
                 >
-                  {`Retry all failed generate (${genFailed})`}
+                  {L("Retry all failed generations ({n})", { n: genFailed })}
                 </Button>
               ) : null}
 
@@ -1848,7 +1854,7 @@ export default function GenerationDetails() {
                   onClick={() => retryFailedPublish(false)}
                   disabled={actionFetcher.state !== "idle"}
                 >
-                  {`Retry all failed apply (${pubFailed})`}
+                  {L("Retry all failed publishes ({n})", { n: pubFailed })}
                 </Button>
               ) : null}
             </InlineStack>
@@ -1858,8 +1864,8 @@ export default function GenerationDetails() {
         {errorGroups.length ? (
           <Card>
             <BlockStack gap="200">
-              <Text as="h2" variant="headingMd">Errors grouped by cause</Text>
-              <Text as="p" tone="subdued" variant="bodySm">Retrying the grouped failures avoids opening every item one by one.</Text>
+              <Text as="h2" variant="headingMd">{L("Errors grouped by cause")}</Text>
+              <Text as="p" tone="subdued" variant="bodySm">{L("Retrying the grouped failures avoids opening every item one by one.")}</Text>
               {errorGroups.slice(0, 5).map(([message, count]) => (
                 <InlineStack key={message} align="space-between" blockAlign="center" gap="200">
                   <Text as="span" variant="bodySm">{message}</Text>
@@ -1875,14 +1881,14 @@ export default function GenerationDetails() {
             <InlineStack align="space-between" blockAlign="center">
               <InlineStack gap="200" blockAlign="center">
                 <Text as="h2" variant="headingMd">
-                  Generated Results
+                  {L("Generated Results")}
                 </Text>
-                <Badge tone="info">{`Outputs: ${outputsLabel(job)}`}</Badge>
+                <Badge tone="info">{`${L("Outputs:")} ${outputsLabel(job).split(" + ").map((part) => L(part)).join(" + ")}`}</Badge>
               </InlineStack>
 
               <InlineStack gap="200">
                 <Button variant="secondary" onClick={toggleAll} disabled={items.length === 0}>
-                  {allSelected ? "Unselect all" : "Select all"}
+                  {allSelected ? L("Unselect all") : L("Select all")}
                 </Button>
 
 
@@ -1891,14 +1897,14 @@ export default function GenerationDetails() {
                   onClick={() => setShowCompare((v) => !v)}
                   disabled={items.length === 0 || isImageJob}
                 >
-                  {showCompare ? "Hide compare" : "Show compare"}
+                  {showCompare ? L("Hide compare") : L("Show compare")}
                 </Button>
                 <Button
                   variant="secondary"
                   onClick={saveDraftSelected}
                   disabled={selectedIds.length === 0 || actionFetcher.state !== "idle"}
                 >
-                  Save draft
+                  {L("Save draft")}
                 </Button>
 
                 <Button
@@ -1906,7 +1912,7 @@ export default function GenerationDetails() {
                   onClick={() => regenerateSelected(false)}
                   disabled={isImageJob || selectedIds.length === 0 || actionFetcher.state !== "idle"}
                 >
-                  Regenerate selected (new job)
+                  {L("Regenerate selected (new job)")}
                 </Button>
 
                 {genFailed > 0 ? (
@@ -1915,7 +1921,7 @@ export default function GenerationDetails() {
                     onClick={() => regenerateSelected(true)}
                     disabled={isImageJob || actionFetcher.state !== "idle"}
                   >
-                    Regenerate failed (new job)
+                    {L("Regenerate failed (new job)")}
                   </Button>
                 ) : null}
 
@@ -1941,21 +1947,21 @@ export default function GenerationDetails() {
 
                 <Box paddingInlineStart="200">
                   <Checkbox
-                    label="Only changed"
+                    label={L("Only changed")}
                     checked={applyOnlyChanged}
                     onChange={(v) => setApplyOnlyChanged(Boolean(v))}
                     disabled={actionFetcher.state !== "idle"}
                   />
                 </Box>
 
-                <Tooltip content="Review the selected changes, then apply them to Shopify.">
+                <Tooltip content={L("Review the selected changes, then apply them to Shopify.")}>
                   <span>
                     <Button
                       onClick={() => setShowApplyConfirm(true)}
                       disabled={selectedIds.length === 0 || applySummary.changes === 0 || actionFetcher.state !== "idle"}
                       loading={actionFetcher.state !== "idle"}
                     >
-                      Apply selected
+                      {L("Apply selected")}
                     </Button>
                   </span>
                 </Tooltip>
@@ -1967,17 +1973,21 @@ export default function GenerationDetails() {
                     onClick={rollbackSelected}
                     disabled={actionFetcher.state !== "idle"}
                   >
-                    Undo last publish ({rollbackEligibleSelectedCount})
+                    {L("Undo last publish")} ({rollbackEligibleSelectedCount})
                   </Button>
                 ) : null}
 
-                <Button
-                  variant="secondary"
-                  url={`/app/debug-report/${encodeURIComponent(String(jobId || "").trim())}`}
-                  external
-                >
-                  Export debug report
-                </Button>
+                {showTech ? (
+  
+                  <Button
+                    variant="secondary"
+                    url={`/app/debug-report/${encodeURIComponent(String(jobId || "").trim())}`}
+                    external
+                  >
+                    {L("Export debug report")}
+                  </Button>
+
+                ) : null}
               </InlineStack>
             </InlineStack>
 
@@ -1986,16 +1996,16 @@ export default function GenerationDetails() {
             <Modal
               open={showApplyConfirm}
               onClose={() => setShowApplyConfirm(false)}
-              title="Review changes before applying"
+              title={L("Review changes before applying")}
               primaryAction={{
-                content: `Apply ${applySummary.changes} change${applySummary.changes === 1 ? "" : "s"}`,
+                content: L("Apply {n} change(s)", { n: applySummary.changes }),
                 onAction: () => {
                   setShowApplyConfirm(false);
                   publishSelected();
                 },
                 loading: actionFetcher.state !== "idle",
               }}
-              secondaryActions={[{ content: "Cancel", onAction: () => setShowApplyConfirm(false) }]}
+              secondaryActions={[{ content: L("Cancel"), onAction: () => setShowApplyConfirm(false) }]}
             >
               <Modal.Section>
                 <BlockStack gap="300">
@@ -2008,7 +2018,7 @@ export default function GenerationDetails() {
                     </Text>
                   ) : null}
                   <Banner tone="warning">
-                    Review the side-by-side comparison and edit any generated text before confirming.
+                    {L("Review the side-by-side comparison and edit any generated text before confirming.")}
                   </Banner>
                 </BlockStack>
               </Modal.Section>
@@ -2016,13 +2026,13 @@ export default function GenerationDetails() {
 
             {items.length === 0 ? (
               <Text as="p" tone="subdued">
-                No results found for this job.
+                {L("No results found for this job.")}
               </Text>
             ) : (
               <BlockStack gap="400">
                 {showFailedOnly && visibleItems.length === 0 ? (
                   <Text as="p" tone="subdued">
-                    No failed items.
+                    {L("No failed items.")}
                   </Text>
                 ) : null}
 
@@ -2051,13 +2061,13 @@ export default function GenerationDetails() {
                             <InlineStack gap="200" blockAlign="center">
                               <Checkbox label="" checked={Boolean(selected[k])} onChange={() => toggleOne(k)} />
                               <Text as="p" fontWeight="semibold">
-                                {it.productTitle || "Image"}
+                                {it.productTitle || L("Image")}
                               </Text>
                               <Badge tone="info">{`Media: ${String(it.mediaId || it.targetId || "").slice(-8)}`}</Badge>
                             </InlineStack>
 
                             <InlineStack gap="200" blockAlign="center">
-                              <Badge tone={badge.tone}>{badge.label}</Badge>
+                              <Badge tone={badge.tone}>{L(badge.label)}</Badge>
                             </InlineStack>
                           </InlineStack>
 
@@ -2068,16 +2078,16 @@ export default function GenerationDetails() {
                           ) : null}
 
                           <TextField
-                            label="ALT text"
+                            label={L("ALT text")}
                             value={String(edit.seoTitle ?? "")}
                             onChange={(v) => setDraftField(k, "seoTitle", v)}
                             autoComplete="off"
-                            helpText={it.seoDescription ? `Current ALT: ${String(it.seoDescription)}` : "Current ALT is empty"}
+                            helpText={it.seoDescription ? `${L("Current ALT:")} ${String(it.seoDescription)}` : L("Current ALT is empty")}
                           />
 
                           <InlineStack align="space-between" blockAlign="center">
                             <Text as="p" variant="bodySm" tone="subdued">
-                              {`Product: ${it.productTitle || ""}`}
+                              {`${L("Product:")} ${it.productTitle || ""}`}
                             </Text>
                           </InlineStack>
                         </BlockStack>
@@ -2125,11 +2135,11 @@ export default function GenerationDetails() {
                           </InlineStack>
 
                           <InlineStack gap="200" blockAlign="center">
-                            <Badge tone={badge.tone}>{badge.label}</Badge>
+                            <Badge tone={badge.tone}>{L(badge.label)}</Badge>
                           </InlineStack>
                         </InlineStack>
 
-                        {(Number(it.genAttempts || 0) > 0 ||
+                        {showTech && (Number(it.genAttempts || 0) > 0 ||
                           Number(it.genRetryWaitMs || 0) > 0 ||
                           Number(it.publishAttempts || 0) > 0 ||
                           Number(it.publishRetryWaitMs || 0) > 0) ? (
@@ -2144,7 +2154,7 @@ export default function GenerationDetails() {
 
                         {applyOnlyChanged && Boolean(selected[pid]) && !(willChangeTitle || willChangeDesc) ? (
                           <Text as="p" tone="subdued" variant="bodySm">
-                            No changes — this item will be skipped when applying.
+                            {L("No changes — this item will be skipped when applying.")}
                           </Text>
                         ) : null}
 
@@ -2152,15 +2162,15 @@ export default function GenerationDetails() {
                           {fields.metaTitle || fields.metaDescription ? (
                             <InlineStack align="space-between" blockAlign="center">
                               <Text as="h3" variant="headingSm">
-                                {showCompare ? "Compare & Edit" : "Generated Content"}
+                                {showCompare ? L("Compare & Edit") : L("Generated Content")}
                               </Text>
 
                               {showCompare ? (
                                 <InlineStack gap="200" blockAlign="center">
                                   {(willChangeTitle || willChangeDesc) ? (
-                                    <Badge tone="warning">Changes pending</Badge>
+                                    <Badge tone="warning">{L("Changes pending")}</Badge>
                                   ) : (
-                                    <Badge tone="success">No changes</Badge>
+                                    <Badge tone="success">{L("No changes")}</Badge>
                                   )}
 
                                   <Button
@@ -2172,7 +2182,7 @@ export default function GenerationDetails() {
                                     }}
                                     disabled={!liveTitle && !liveDesc}
                                   >
-                                    Reset to current
+                                    {L("Reset to current")}
                                   </Button>
                                 </InlineStack>
                               ) : null}
@@ -2184,12 +2194,12 @@ export default function GenerationDetails() {
                               <Layout.Section oneHalf>
                                 <BlockStack gap="200">
                                   <Text as="p" variant="bodySm" tone="subdued">
-                                    Current on Shopify
+                                    {L("Current on Shopify")}
                                   </Text>
 
                                   {fields.metaTitle ? (
                                     <TextField
-                                      label="SEO Title (current)"
+                                      label={L("SEO Title (current)")}
                                       value={liveTitle}
                                       disabled
                                       autoComplete="off"
@@ -2198,7 +2208,7 @@ export default function GenerationDetails() {
 
                                   {fields.metaDescription ? (
                                     <TextField
-                                      label="SEO Description (current)"
+                                      label={L("SEO Description (current)")}
                                       value={liveDesc}
                                       disabled
                                       autoComplete="off"
@@ -2211,28 +2221,28 @@ export default function GenerationDetails() {
                               <Layout.Section oneHalf>
                                 <BlockStack gap="200">
                                   <Text as="p" variant="bodySm" tone="subdued">
-                                    New draft (will be applied)
+                                    {L("New draft (will be applied)")}
                                   </Text>
 
                                   {fields.metaTitle ? (
                                     <TextField
-                                      label="SEO Title (new)"
+                                      label={L("SEO Title (new)")}
                                       value={draftTitle}
                                       onChange={(val) => setDraftField(pid, "seoTitle", val)}
                                       autoComplete="off"
-                                      helpText={`${draftTitle.length}/${q.maxTitle} • ` + (willChangeTitle ? "Will update after publish" : "Same as current")}
+                                      helpText={`${draftTitle.length}/${q.maxTitle} • ` + (willChangeTitle ? L("Will update after publish") : L("Same as current"))}
                                       error={draftTitle.length > q.maxTitle}
                                     />
                                   ) : null}
 
                                   {fields.metaDescription ? (
                                     <TextField
-                                      label="SEO Description (new)"
+                                      label={L("SEO Description (new)")}
                                       value={draftDesc}
                                       onChange={(val) => setDraftField(pid, "seoDescription", val)}
                                       autoComplete="off"
                                       multiline={4}
-                                      helpText={`${draftDesc.length}/${q.maxDesc} • ` + (willChangeDesc ? "Will update after publish" : "Same as current")}
+                                      helpText={`${draftDesc.length}/${q.maxDesc} • ` + (willChangeDesc ? L("Will update after publish") : L("Same as current"))}
                                       error={draftDesc.length > q.maxDesc}
                                     />
                                   ) : null}
@@ -2243,7 +2253,7 @@ export default function GenerationDetails() {
                             <>
                               {fields.metaTitle ? (
                                 <TextField
-                                  label="Generated SEO Title"
+                                  label={L("Generated SEO Title")}
                                   value={String(edit.seoTitle ?? "")}
                                   onChange={(val) => setDraftField(pid, "seoTitle", val)}
                                   autoComplete="off"
@@ -2254,7 +2264,7 @@ export default function GenerationDetails() {
 
                               {fields.metaDescription ? (
                                 <TextField
-                                  label="Generated SEO Description"
+                                  label={L("Generated SEO Description")}
                                   value={String(edit.seoDescription ?? "")}
                                   onChange={(val) => setDraftField(pid, "seoDescription", val)}
                                   autoComplete="off"
@@ -2268,7 +2278,7 @@ export default function GenerationDetails() {
 
                           {!fields.metaTitle && !fields.metaDescription ? (
                             <Text as="p" tone="subdued">
-                              No output was selected for this job.
+                              {L("No output was selected for this job.")}
                             </Text>
                           ) : null}
 
@@ -2283,16 +2293,16 @@ export default function GenerationDetails() {
     <BlockStack gap="300">
       <InlineStack align="space-between" blockAlign="center">
         <Text as="p" variant="bodySm" fontWeight="semibold">
-          Preview & Quality
+          {L("Preview & Quality")}
         </Text>
-        <Badge tone={qTone}>{`Quality ${q.score}/100`}</Badge>
+        <Badge tone={qTone}>{L("Quality {score}/100", { score: q.score })}</Badge>
       </InlineStack>
 
       <ProgressBar progress={q.score} />
 
       <BlockStack gap="100">
         <Text as="p" variant="bodySm" fontWeight="semibold">
-          Google snippet (approx.)
+          {L("Google snippet (approx.)")}
         </Text>
         <Text as="p" variant="headingSm">
           {clampText(draftTitle || it.productTitle || "", q.maxTitle)}
@@ -2311,7 +2321,7 @@ export default function GenerationDetails() {
 
       <BlockStack gap="100">
         <Text as="p" variant="bodySm" fontWeight="semibold">
-          Checklist
+          {L("Checklist")}
         </Text>
         {q.checks.map((c) => (
           <InlineStack key={c.key} align="space-between" blockAlign="center">
@@ -2329,7 +2339,7 @@ export default function GenerationDetails() {
 
 
 {it.error || it.publishError ? (
-                            <Banner tone="critical" title="Error">
+                            <Banner tone="critical" title={L("Error")}>
                               <p>{String(it.publishError || it.error || "")}</p>
                             </Banner>
                           ) : null}
@@ -2338,7 +2348,7 @@ export default function GenerationDetails() {
                     </Card>
                   );
                 })}
-                {renderedItems.length < visibleItems.length ? <InlineStack align="center"><Button onClick={() => setVisibleLimit((value) => value + 50)}>{`Load ${Math.min(50, visibleItems.length - renderedItems.length)} more`}</Button></InlineStack> : null}
+                {renderedItems.length < visibleItems.length ? <InlineStack align="center"><Button onClick={() => setVisibleLimit((value) => value + 50)}>{L("Load {n} more", { n: Math.min(50, visibleItems.length - renderedItems.length) })}</Button></InlineStack> : null}
               </BlockStack>
             )}
           </BlockStack>
@@ -2346,7 +2356,7 @@ export default function GenerationDetails() {
 
         <InlineStack align="end">
           <Button variant="secondary" onClick={() => navigate(`/app/generation-history${backSearch}`)}>
-            Back to Generation History
+            {L("Back to Generation History")}
           </Button>
         </InlineStack>
         </BlockStack>
@@ -2361,6 +2371,7 @@ function hookupJobIdGuard(_) {
 
 /** ---------------- route ErrorBoundary ---------------- */
 export function ErrorBoundary() {
+  const L = useUiText();
   const err = useRouteError();
   // eslint-disable-next-line no-console
   console.error("GenerationDetails ErrorBoundary:", err);
@@ -2374,8 +2385,8 @@ export function ErrorBoundary() {
     return boundary.error(err);
   }
 
-  let title = "Generation Details crashed";
-  let message = "Unknown error";
+  let title = L("Generation Details crashed");
+  let message = L("Unknown error");
 
   if (isRouteErrorResponse(err)) {
     title = `Error ${err.status}`;
@@ -2387,7 +2398,7 @@ export function ErrorBoundary() {
   }
 
   return (
-    <Page title="Generation Details" fullWidth>
+    <Page title={L("Generation Details")} fullWidth>
       <Banner tone="critical" title={title}>
         <Text as="p" variant="bodyMd">
           {message}

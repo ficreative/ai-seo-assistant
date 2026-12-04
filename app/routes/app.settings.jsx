@@ -1,3 +1,4 @@
+import { useUiText } from "../ui-text.js";
 import { useEffect, useMemo, useState } from "react";
 import {
   useFetcher,
@@ -158,6 +159,7 @@ export const action = async ({ request }) => {
 };
 
 export default function Settings() {
+  const L = useUiText();
   const { settings, locale, isPro, automation } = useLoaderData();
   const t = createTranslator(locale);
   const isTurkish = String(locale || "en").toLowerCase().startsWith("tr");
@@ -269,7 +271,7 @@ export default function Settings() {
 
               {fetcher?.data?.ok === false && (
                 <Banner tone="critical" title={isTurkish ? "Kaydetme başarısız" : "Save failed"}>
-                  {fetcher?.data?.error || (isTurkish ? "Bilinmeyen hata" : "Unknown error")}
+                  {fetcher?.data?.error || (isTurkish ? "Bilinmeyen hata" : L("Unknown error"))}
                 </Banner>
               )}
 
@@ -294,14 +296,14 @@ export default function Settings() {
                 <Select
                   label={isTurkish ? "AI çıktı dili" : "AI output language"}
                   options={[
-                    { label: "English (en)", value: "en" },
-                    { label: "Turkish (tr)", value: "tr" },
-                    { label: "German (de)", value: "de" },
-                    { label: "French (fr)", value: "fr" },
-                    { label: "Spanish (es)", value: "es" },
-                    { label: "Italian (it)", value: "it" },
-                    { label: "Dutch (nl)", value: "nl" },
-                    { label: "Portuguese (pt)", value: "pt" },
+                    { label: L("English (en)"), value: "en" },
+                    { label: L("Turkish (tr)"), value: "tr" },
+                    { label: L("German (de)"), value: "de" },
+                    { label: L("French (fr)"), value: "fr" },
+                    { label: L("Spanish (es)"), value: "es" },
+                    { label: L("Italian (it)"), value: "it" },
+                    { label: L("Dutch (nl)"), value: "nl" },
+                    { label: L("Portuguese (pt)"), value: "pt" },
                   ]}
                   value={form.language}
                   onChange={set("language")}
@@ -335,22 +337,13 @@ export default function Settings() {
                   onChange={set("maxLength")}
                 />
 
-                <Select
-                  label={isTurkish ? "API modu" : "API mode"}
-                  options={[
-                    { label: isTurkish ? "Otomatik" : "Auto", value: "auto" },
-                    { label: isTurkish ? "Hızlı" : "Fast", value: "fast" },
-                    { label: isTurkish ? "Kalite" : "Quality", value: "quality" },
-                  ]}
-                  value={form.apiMode}
-                  onChange={set("apiMode")}
-                />
+                {/* API mode is an internal tuning option; merchants never need to change it. */}
 
                 <Divider />
                 <Text id="brand-voice" as="h2" variant="headingMd">{isTurkish ? "Marka dili ve kurallar" : "Brand voice & rules"}</Text>
 
                 <TextField
-                  label={isTurkish ? "Marka adı" : "Brand name"}
+                  label={isTurkish ? "Marka adı" : L("Brand name")}
                   value={form.brandName}
                   onChange={set("brandName")}
                   autoComplete="off"
@@ -367,7 +360,7 @@ export default function Settings() {
                 />
 
                 <TextField
-                  label={isTurkish ? "Hedef anahtar kelime" : "Target keyword"}
+                  label={isTurkish ? "Hedef anahtar kelime" : L("Target keyword")}
                   value={form.targetKeyword}
                   onChange={set("targetKeyword")}
                   autoComplete="off"
@@ -470,7 +463,7 @@ export default function Settings() {
         onClose={() => setPreviewOpen(false)}
         title={isTurkish ? "Ayar değişikliklerini incele" : "Review settings changes"}
         primaryAction={{ content: isTurkish ? "Değişiklikleri kaydet" : "Save changes", onAction: () => { setPreviewOpen(false); submitSave(); }, loading: fetcher.state !== "idle" }}
-        secondaryActions={[{ content: isTurkish ? "İptal" : "Cancel", onAction: () => setPreviewOpen(false) }]}
+        secondaryActions={[{ content: isTurkish ? "İptal" : L("Cancel"), onAction: () => setPreviewOpen(false) }]}
       >
         <Modal.Section>
           <BlockStack gap="300">
@@ -485,6 +478,7 @@ export default function Settings() {
 
 /** ---------------- error boundary ---------------- */
 export function ErrorBoundary() {
+  const L = useUiText();
   const error = useRouteError();
 
   if (
@@ -496,8 +490,8 @@ export function ErrorBoundary() {
     return boundary.error(error);
   }
 
-  let title = "Something went wrong";
-  let message = "An unexpected error occurred.";
+  let title = L("Something went wrong");
+  let message = L("An unexpected error occurred.");
 
   if (isRouteErrorResponse(error)) {
     title = `Error ${error.status}`;
@@ -507,7 +501,7 @@ export function ErrorBoundary() {
   }
 
   return (
-    <Page title="Settings" fullWidth>
+    <Page title={L("Settings")} fullWidth>
       <Layout>
         <Layout.Section>
           <Banner tone="critical" title={title}>

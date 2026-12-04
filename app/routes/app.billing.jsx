@@ -1,4 +1,5 @@
 // app/routes/app.billing.jsx
+import { useUiText } from "../ui-text.js";
 import { useEffect, useMemo, useState } from "react";
 import { useFetcher, useLoaderData, useSearchParams } from "react-router";
 import {
@@ -45,6 +46,8 @@ export const loader = async ({ request }) => {
   return jsonResponse({
     shop: session.shop,
     locale: new URL(request.url).searchParams.get("locale") || "en",
+    // The usage reset only works outside production, so only show it there.
+    showDevTools: process.env.NODE_ENV !== "production",
     billing: {
       planKey: ctx.planKey,
       isPro: ctx.isPro,
@@ -146,7 +149,8 @@ export const action = async ({ request }) => {
 };
 
 export default function Billing() {
-  const { billing, locale } = useLoaderData();
+  const L = useUiText();
+  const { billing, locale, showDevTools } = useLoaderData();
   const fetcher = useFetcher();
   const [searchParams] = useSearchParams();
   const [billingState, setBillingState] = useState(billing);
@@ -179,40 +183,40 @@ export default function Billing() {
     }
   }, [fetcher.data]);
 
-  const usageText = `${free.used}/${free.limit} used · ${free.remaining} remaining`;
-  const monthLabel = free.month ? `Resets monthly (period: ${free.month})` : "Resets monthly";
+  const usageText = L("{used}/{limit} used · {remaining} remaining", { used: free.used, limit: free.limit, remaining: free.remaining });
+  const monthLabel = free.month ? L("Resets monthly (period: {month})", { month: free.month }) : L("Resets monthly");
 
   const freeFeatures = useMemo(
     () => [
       "10 AI generations / month (products or images)",
-      "Product meta title & description",
-      "Image ALT text with AI image analysis",
-      "Generation history",
-      "Basic support",
+      L("Product meta title & description"),
+      L("Image ALT text with AI image analysis"),
+      L("Generation history"),
+      L("Basic support"),
     ],
     []
   );
 
   const proFeatures = useMemo(
     () => [
-      "Unlimited product and image generations",
-      "Blog article SEO generation",
-      "Bulk generate + bulk apply/publish",
-      "Advanced filters & interactive tables",
-      "Priority queue processing",
-      "Retry failed items",
-      "Detailed error insights",
+      L("Unlimited product and image generations"),
+      L("Blog article SEO generation"),
+      L("Bulk generate + bulk apply/publish"),
+      L("Advanced filters & interactive tables"),
+      L("Priority queue processing"),
+      L("Retry failed items"),
+      L("Detailed error insights"),
     ],
     []
   );
 
   const comparisonRows = useMemo(() => [
-    ["AI generations (products + images)", "10 / month", "Unlimited"],
-    ["Image ALT generation", "Included", "Included"],
-    ["Blog article SEO", "—", "Included"],
-    ["Bulk apply and publish", "—", "Included"],
-    ["Advanced filters and retry", "Basic", "Advanced"],
-    ["Support", "Basic", "Priority"],
+    [L("AI generations (products + images)"), "10 / month", L("Unlimited")],
+    [L("Image ALT generation"), L("Included"), L("Included")],
+    [L("Blog article SEO"), "—", L("Included")],
+    [L("Bulk apply and publish"), "—", L("Included")],
+    [L("Advanced filters and retry"), L("Basic"), L("Advanced")],
+    [L("Support"), L("Basic"), L("Priority")],
   ], []);
 
   const openConfirmation = (intent) => {
@@ -240,22 +244,22 @@ export default function Billing() {
   }, [billingStatus]);
 
   const confirmationCopy = pendingIntent === "manage_plan"
-    ? { title: "Open Shopify billing", body: "You will leave the app and manage your subscription on Shopify's secure billing page.", action: "Continue" }
-    : { title: pendingIntent === "subscribe_annual" ? "Start annual Pro plan" : "Start monthly Pro plan", body: "You will review the selected plan and approve billing on Shopify's secure checkout page.", action: "Continue to Shopify" };
+    ? { title: L("Open Shopify billing"), body: L("You will leave the app and manage your subscription on Shopify's secure billing page."), action: L("Continue") }
+    : { title: pendingIntent === "subscribe_annual" ? L("Start annual Pro plan") : L("Start monthly Pro plan"), body: L("You will review the selected plan and approve billing on Shopify's secure checkout page."), action: L("Continue to Shopify") };
 
   return (
-    <Page fullWidth title="Billing">
+    <Page fullWidth title={L("Billing")}>
       <BlockStack gap="400">
-        {billingStatus === "success" ? <Banner tone="success" title="Billing updated">Your plan status was refreshed after returning from Shopify.</Banner> : null}
-        {billingStatus === "cancelled" ? <Banner tone="warning" title="Billing action cancelled">No subscription changes were made.</Banner> : null}
+        {billingStatus === "success" ? <Banner tone="success" title={L("Billing updated")}>{L("Your plan status was refreshed after returning from Shopify.")}</Banner> : null}
+        {billingStatus === "cancelled" ? <Banner tone="warning" title={L("Billing action cancelled")}>{L("No subscription changes were made.")}</Banner> : null}
         {error ? (
-          <Banner tone="critical" title="Billing error">
+          <Banner tone="critical" title={L("Billing error")}>
             <Text as="p" variant="bodyMd">
               {String(error)}
             </Text>
             <InlineStack gap="200">
-              <Button onClick={refreshBilling} loading={isSubmitting}>Retry</Button>
-              <Button url="/app/support">Contact support</Button>
+              <Button onClick={refreshBilling} loading={isSubmitting}>{L("Retry")}</Button>
+              <Button url="/app/support">{L("Contact support")}</Button>
             </InlineStack>
           </Banner>
         ) : null}
@@ -264,28 +268,28 @@ export default function Billing() {
           <BlockStack gap="300">
             <InlineStack align="space-between" blockAlign="center" wrap>
               <BlockStack gap="100">
-                <Text as="h2" variant="headingMd">Current plan and usage</Text>
-                <Text as="p" tone="subdued">{proActive ? `${currentBilling?.activeSubscription?.name || "Pro"} subscription is active.` : "You are currently using the Free plan."}</Text>
+                <Text as="h2" variant="headingMd">{L("Current plan and usage")}</Text>
+                <Text as="p" tone="subdued">{proActive ? L("{name} subscription is active.", { name: currentBilling?.activeSubscription?.name || "Pro" }) : L("You are currently using the Free plan.")}</Text>
               </BlockStack>
-              <Badge tone={proActive ? "success" : "attention"}>{proActive ? "Pro · Active" : "Free · Current"}</Badge>
+              <Badge tone={proActive ? "success" : "attention"}>{proActive ? L("Pro · Active") : L("Free · Current")}</Badge>
             </InlineStack>
-            <ProgressBar progress={proActive ? 0 : usagePercent} tone={usagePercent >= 100 ? "critical" : usagePercent >= 80 ? "warning" : "highlight"} accessibilityLabel="Monthly usage" />
+            <ProgressBar progress={proActive ? 0 : usagePercent} tone={usagePercent >= 100 ? "critical" : usagePercent >= 80 ? "warning" : "highlight"} accessibilityLabel={L("Monthly usage")} />
             <InlineStack align="space-between" wrap>
-              <Text as="p" variant="bodySm">{proActive ? "Unlimited Pro generation access" : `Free usage: ${usageText}`}</Text>
-              <Text as="p" variant="bodySm" tone="subdued">{proActive ? "Managed by Shopify" : monthLabel}</Text>
+              <Text as="p" variant="bodySm">{proActive ? L("Unlimited Pro generation access") : `${L("Free usage:")} ${usageText}`}</Text>
+              <Text as="p" variant="bodySm" tone="subdued">{proActive ? L("Managed by Shopify") : monthLabel}</Text>
             </InlineStack>
             <InlineStack gap="200">
-              <Button onClick={refreshBilling} loading={isSubmitting}>Refresh billing status</Button>
-              {!proActive ? <Button variant="primary" onClick={() => openConfirmation("subscribe_monthly")}>Upgrade to Pro</Button> : <Button onClick={() => openConfirmation("manage_plan")}>Manage plan</Button>}
+              <Button onClick={refreshBilling} loading={isSubmitting}>{L("Refresh billing status")}</Button>
+              {!proActive ? <Button variant="primary" onClick={() => openConfirmation("subscribe_monthly")}>{L("Upgrade to Pro")}</Button> : <Button onClick={() => openConfirmation("manage_plan")}>{L("Manage plan")}</Button>}
             </InlineStack>
           </BlockStack>
         </Card>
 
         {!proActive && usagePercent >= 80 ? (
-          <Banner tone={usagePercent >= 100 ? "critical" : "warning"} title={usagePercent >= 100 ? "Free plan limit reached" : "Free plan limit is almost reached"}>
+          <Banner tone={usagePercent >= 100 ? "critical" : "warning"} title={usagePercent >= 100 ? L("Free plan limit reached") : L("Free plan limit is almost reached")}>
             <BlockStack gap="200">
-              <Text as="p">{usagePercent >= 100 ? "New Free plan generations are paused until the monthly reset. Upgrade to continue immediately." : `${free.remaining} Free plan generation${free.remaining === 1 ? "" : "s"} remaining this month.`}</Text>
-              <InlineStack gap="200"><Button variant="primary" onClick={() => openConfirmation("subscribe_monthly")}>Upgrade to Pro</Button><Button url="/app/seo-tools">Open SEO Tools</Button></InlineStack>
+              <Text as="p">{usagePercent >= 100 ? L("New Free plan generations are paused until the monthly reset. Upgrade to continue immediately.") : L("{n} Free plan generations remaining this month.", { n: free.remaining })}</Text>
+              <InlineStack gap="200"><Button variant="primary" onClick={() => openConfirmation("subscribe_monthly")}>{L("Upgrade to Pro")}</Button><Button url="/app/seo-tools">{L("Open SEO Tools")}</Button></InlineStack>
             </BlockStack>
           </Banner>
         ) : null}
@@ -297,14 +301,14 @@ export default function Billing() {
                 <InlineStack align="space-between" blockAlign="center">
                   <BlockStack gap="100">
                     <Text variant="headingMd" as="h2">
-                      {isTurkish ? "Free plan" : "Free Plan"}
+                      {isTurkish ? L("Free plan") : "Free Plan"}
                     </Text>
                     <Text as="p" variant="bodySm" tone="subdued">
-                      {isTurkish ? "Uygulamayı denemek için" : "For trying the app"}
+                      {isTurkish ? "Uygulamayı denemek için" : L("For trying the app")}
                     </Text>
                   </BlockStack>
                   <Badge tone={!proActive ? "success" : undefined}>
-                    {!proActive ? "Current" : "Available"}
+                    {!proActive ? L("Current") : L("Available")}
                   </Badge>
                 </InlineStack>
 
@@ -312,10 +316,10 @@ export default function Billing() {
 
                 <BlockStack gap="150">
                   <Text as="p" variant="bodyMd">
-                    <b>Monthly limit:</b> {free.limit} products
+                    <b>{L("Monthly limit:")}</b> {L("{n} AI generations (products or images)", { n: free.limit })}
                   </Text>
                   <Text as="p" variant="bodyMd">
-                    <b>Usage:</b> {usageText}
+                    <b>{L("Usage:")}</b> {usageText}
                   </Text>
                   <Text as="p" variant="bodySm" tone="subdued">
                     {monthLabel}
@@ -326,7 +330,7 @@ export default function Billing() {
 
                 <BlockStack gap="150">
                   <Text as="h3" variant="headingSm">
-                    {isTurkish ? "Özellikler" : "Features"}
+                    {isTurkish ? "Özellikler" : L("Features")}
                   </Text>
                   <List>
                     {freeFeatures.map((f) => (
@@ -337,12 +341,14 @@ export default function Billing() {
 
                 <Divider />
 
-                <fetcher.Form method="post">
-                  <input type="hidden" name="intent" value="reset_usage" />
-                  <Button tone="critical" variant="secondary" disabled={isSubmitting}>
-                    Reset usage (dev)
-                  </Button>
-                </fetcher.Form>
+                {showDevTools ? (
+                  <fetcher.Form method="post">
+                    <input type="hidden" name="intent" value="reset_usage" />
+                    <Button tone="critical" variant="secondary" disabled={isSubmitting}>
+                      Reset usage (dev)
+                    </Button>
+                  </fetcher.Form>
+                ) : null}
               </BlockStack>
             </Card>
           </Layout.Section>
@@ -353,14 +359,14 @@ export default function Billing() {
                 <InlineStack align="space-between" blockAlign="center">
                   <BlockStack gap="100">
                     <Text variant="headingMd" as="h2">
-                      {isTurkish ? "Pro plan" : "Pro Plan"}
+                      {isTurkish ? L("Pro plan") : "Pro Plan"}
                     </Text>
                     <Text as="p" variant="bodySm" tone="subdued">
-                      {isTurkish ? "Sınırsız ve gelişmiş araçlar" : "Unlimited + advanced tools"}
+                      {isTurkish ? "Sınırsız ve gelişmiş araçlar" : L("Unlimited + advanced tools")}
                     </Text>
                   </BlockStack>
                   <Badge tone={proActive ? "success" : undefined}>
-                    {proActive ? "Active" : "Upgrade"}
+                    {proActive ? L("Active") : L("Upgrade")}
                   </Badge>
                 </InlineStack>
 
@@ -379,7 +385,7 @@ export default function Billing() {
 
                 <BlockStack gap="150">
                   <Text as="h3" variant="headingSm">
-                    {isTurkish ? "Özellikler" : "Features"}
+                    {isTurkish ? "Özellikler" : L("Features")}
                   </Text>
                   <List>
                     {proFeatures.map((f) => (
@@ -396,7 +402,7 @@ export default function Billing() {
                     <Button variant="secondary" onClick={() => openConfirmation("subscribe_annual")} loading={isSubmitting} disabled={isSubmitting}>{isTurkish ? "Yıllık başlat" : "Start Annual"}</Button>
                   </InlineStack>
                 ) : (
-                  <Button variant="primary" onClick={() => openConfirmation("manage_plan")} loading={isSubmitting} disabled={isSubmitting}>{isTurkish ? "Planı yönet" : "Manage plan"}</Button>
+                  <Button variant="primary" onClick={() => openConfirmation("manage_plan")} loading={isSubmitting} disabled={isSubmitting}>{isTurkish ? "Planı yönet" : L("Manage plan")}</Button>
                 )}
               </BlockStack>
             </Card>
@@ -405,18 +411,18 @@ export default function Billing() {
 
         <Card>
           <BlockStack gap="300">
-            <Text as="h2" variant="headingMd">Plan comparison</Text>
-            <Text as="p" tone="subdued">Compare limits and included capabilities before choosing a plan.</Text>
-            <DataTable columnContentTypes={["text", "text", "text"]} headings={["Capability", "Free", "Pro"]} rows={comparisonRows} />
+            <Text as="h2" variant="headingMd">{L("Plan comparison")}</Text>
+            <Text as="p" tone="subdued">{L("Compare limits and included capabilities before choosing a plan.")}</Text>
+            <DataTable columnContentTypes={["text", "text", "text"]} headings={[L("Capability"), L("Free"), L("Pro")]} rows={comparisonRows} />
           </BlockStack>
         </Card>
       </BlockStack>
 
-      <Modal open={confirmOpen} onClose={() => setConfirmOpen(false)} title={confirmationCopy.title} primaryAction={{ content: confirmationCopy.action, onAction: confirmPlanAction, loading: isSubmitting }} secondaryActions={[{ content: "Cancel", onAction: () => setConfirmOpen(false) }]}>
+      <Modal open={confirmOpen} onClose={() => setConfirmOpen(false)} title={confirmationCopy.title} primaryAction={{ content: confirmationCopy.action, onAction: confirmPlanAction, loading: isSubmitting }} secondaryActions={[{ content: L("Cancel"), onAction: () => setConfirmOpen(false) }]}>
         <Modal.Section>
           <BlockStack gap="300">
             <Text as="p">{confirmationCopy.body}</Text>
-            <Text as="p" variant="bodySm" tone="subdued">Current plan: {proActive ? "Pro" : "Free"} · Monthly usage: {usageText}</Text>
+            <Text as="p" variant="bodySm" tone="subdued">Current plan: {proActive ? L("Pro") : L("Free")} · Monthly usage: {usageText}</Text>
           </BlockStack>
         </Modal.Section>
       </Modal>

@@ -1,10 +1,11 @@
+import { useUiText } from "../ui-text.js";
 import { useFetcher, useLoaderData, useLocation, useNavigate, useRevalidator, useRouteError, isRouteErrorResponse } from "react-router";
 import { useState } from "react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { Badge, Banner, BlockStack, Box, Button, Card, Checkbox, Divider, InlineGrid, InlineStack, Modal, Page, ProgressBar, Select, Text, Tooltip } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server.js";
-import { auditCatalog } from "../seo-audit.js";
+import { getCatalogAudit } from "../catalog-audit.server.js";
 import { createTranslator } from "../i18n.js";
 import { ErrorState } from "../components/route-feedback.jsx";
 import { QuickWinCard } from "../components/quick-win-card.jsx";
@@ -47,18 +48,9 @@ export const loader = async ({ request }) => {
   const url = new URL(request.url);
   const locale = new URL(request.url).searchParams.get("locale") || "en";
   const range = ["7", "30", "90"].includes(url.searchParams.get("range")) ? url.searchParams.get("range") : "30";
-  const [productResponse, recentJobs, settingsResponse] = await Promise.all([
-    admin.graphql(`#graphql
-      query DashboardSeoHealth {
-        products(first: 100, sortKey: UPDATED_AT, reverse: true) {
-          nodes {
-            id title status seo { title description }
-            media(first: 20) { nodes { ... on MediaImage { id image { altText } } } }
-          }
-          pageInfo { hasNextPage }
-        }
-      }
-    `),
+  const [scan, recentJobs, settingsResponse] = await Promise.all([
+    // Same scan (and cache) as the SEO Audit page, so both show the same score.
+    getCatalogAudit(admin, session.shop, { fresh: url.searchParams.get("fresh") === "1" }),
     prisma.seoJob.findMany({
       where: { shop: session.shop },
       orderBy: { createdAt: "desc" },
@@ -71,12 +63,10 @@ export const loader = async ({ request }) => {
       }
     `),
   ]);
-  const productJson = await productResponse.json();
   const settingsJson = await settingsResponse.json();
   let savedSettings = {};
   try { savedSettings = JSON.parse(settingsJson?.data?.shop?.metafield?.value || "{}"); } catch { savedSettings = {}; }
-  const products = productJson?.data?.products?.nodes || [];
-  const audit = auditCatalog(products);
+  const audit = scan.audit;
   const now = new Date();
   const snapshotId = `${session.shop}:${now.toISOString().slice(0, 13)}`;
   await prisma.seoAuditSnapshot.upsert({
@@ -120,8 +110,8 @@ export const loader = async ({ request }) => {
     quickWin,
     automation,
     audit,
-    auditLimited: Boolean(productJson?.data?.products?.pageInfo?.hasNextPage),
-    scannedAt: new Date().toISOString(),
+    auditLimited: scan.truncated,
+    scannedAt: scan.scannedAt,
     locale,
     range,
     snapshots,
@@ -199,6 +189,7 @@ export const action = async ({ request }) => {
 };
 
 export default function AppIndex() {
+  const L = useUiText();
   const { audit, auditLimited, scannedAt, recentJobs, locale, range, snapshots, notifications, dashboardCards, quickWin, automation } = useLoaderData();
   const notificationFetcher = useFetcher();
   const preferencesFetcher = useFetcher();
@@ -265,12 +256,11 @@ export default function AppIndex() {
               : (isTurkish ? "Yeni eklenen veya güncellenen ürünlerde eksik meta etiketler ve ALT metinleri arka planda hazırlansın. Mevcut metinlerinize dokunulmaz." : "Missing meta tags and ALT text on new or updated products are prepared in the background. Your existing text is never changed.")}
           </Banner>
         ) : null}
-        <Banner tone="info" action={{ content: isTurkish ? "Yenile" : "Refresh", onAction: () => revalidator.revalidate(), loading: revalidator.state !== "idle" }}>
-          {auditLimited ? (isTurkish ? "Panel sağlığı en son güncellenen 100 ürüne göre hesaplanır. " : "Dashboard health is based on the 100 most recently updated products. ") : ""}
+        <Banner tone="info" action={{ content: isTurkish ? "Yenile" : "Refresh", onAction: () => { const next = new URLSearchParams(location.search); next.set("fresh", "1"); navigate(`${location.pathname}?${next.toString()}`, { replace: true, preventScrollReset: true }); }, loading: revalidator.state !== "idle" }}>
+          {auditLimited ? (isTurkish ? `SEO skoru en son güncellenen ${summary.products} ürüne göre hesaplanır (SEO Denetimi ile aynı). ` : `The SEO score covers the ${summary.products} most recently updated products (same as SEO Audit). `) : ""}
           {isTurkish ? `Son tarama: ${formatDate(scannedAt)} · ${summary.products} ürün kontrol edildi.` : `Last scan: ${formatDate(scannedAt)} · ${summary.products} products checked.`}
-          {auditLimited ? (isTurkish ? " Daha geniş katalog taraması için SEO Denetimi'ni açın." : " Open SEO Audit for the larger catalog scan.") : ""}
         </Banner>
-        {failedJobs ? <Banner tone="warning" title={`${failedJobs} generation${failedJobs === 1 ? "" : "s"} needs attention`} action={{ content: "Review history", url: "/app/generation-history?status=failed" }}>Some recent SEO generations failed and can be retried from Generation History.</Banner> : null}
+        {failedJobs ? <Banner tone="warning" title={L("{n} generation(s) need attention", { n: failedJobs })} action={{ content: L("Review history"), url: "/app/generation-history?status=failed" }}>{L("Some recent SEO generations failed and can be retried from Generation History.")}</Banner> : null}
         <Card>
           <InlineGrid columns={{ xs: 1, sm: 3 }} gap="400">
             <BlockStack gap="100">
@@ -287,7 +277,7 @@ export default function AppIndex() {
             </BlockStack>
             <BlockStack gap="200" align="end">
               <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? `Son tarama ${formatDate(scannedAt)}` : `Last scan ${formatDate(scannedAt)}`}</Text>
-              <Button variant="primary" url={contextHref(openIssues ? "/app/seo-audit?grade=attention" : "/app/seo-tools")}>{openIssues ? (isTurkish ? "Öncelikli sorunları incele" : "Review priority issues") : (isTurkish ? "SEO araçlarını aç" : "Open SEO tools")}</Button>
+              <Button variant="primary" url={contextHref(openIssues ? "/app/seo-audit?grade=attention" : "/app/seo-tools")}>{openIssues ? (isTurkish ? "Öncelikli sorunları incele" : "Review priority issues") : (isTurkish ? "SEO araçlarını aç" : L("Open SEO tools"))}</Button>
             </BlockStack>
           </InlineGrid>
         </Card>
@@ -316,7 +306,7 @@ export default function AppIndex() {
             <BlockStack gap="300">
               <InlineStack align="space-between" blockAlign="center">
                 <BlockStack gap="050"><Text as="h2" variant="headingMd">{isTurkish ? "SEO skor trendi" : "SEO score trend"}</Text><Text as="p" variant="bodySm" tone="subdued">{trendDelta === null ? (isTurkish ? "Karşılaştırma verisi bekleniyor" : "Waiting for comparison data") : `${trendDelta >= 0 ? "+" : ""}${trendDelta} ${isTurkish ? "puan" : "points"}`}</Text></BlockStack>
-                <Select label={isTurkish ? "Dönem" : "Range"} labelHidden value={range} onChange={updateRange} options={[{ label: isTurkish ? "Son 7 gün" : "Last 7 days", value: "7" }, { label: isTurkish ? "Son 30 gün" : "Last 30 days", value: "30" }, { label: isTurkish ? "Son 90 gün" : "Last 90 days", value: "90" }]} />
+                <Select label={isTurkish ? "Dönem" : "Range"} labelHidden value={range} onChange={updateRange} options={[{ label: isTurkish ? "Son 7 gün" : L("Last 7 days"), value: "7" }, { label: isTurkish ? "Son 30 gün" : L("Last 30 days"), value: "30" }, { label: isTurkish ? "Son 90 gün" : "Last 90 days", value: "90" }]} />
               </InlineStack>
               {snapshots.length > 1 ? <InlineStack gap="100" blockAlign="end" wrap={false}>{snapshots.map((snapshot) => <Tooltip key={snapshot.createdAt} content={`${formatDate(snapshot.createdAt)} · ${snapshot.averageScore}/100`}><Box background="bg-surface-secondary" borderRadius="100" minWidth="16px" minHeight={`${Math.max(12, Math.round((snapshot.averageScore / maxScore) * 96))}px`} accessibilityLabel={`${formatDate(snapshot.createdAt)}: ${snapshot.averageScore}/100`} /></Tooltip>)}</InlineStack> : <Text as="p" tone="subdued">{isTurkish ? "Skor geçmişini görmek için birkaç tarama daha yapın." : "Run a few more scans to see the score history."}</Text>}
               <Text as="p" variant="bodySm" tone="subdued">{latestSnapshot ? (isTurkish ? `Son ölçüm: ${latestSnapshot.averageScore}/100` : `Latest snapshot: ${latestSnapshot.averageScore}/100`) : (isTurkish ? "Henüz ölçüm yok" : "No snapshots yet")}</Text>
@@ -326,9 +316,9 @@ export default function AppIndex() {
             <BlockStack gap="300">
                 <Text as="h2" variant="headingMd">{isTurkish ? "Önerilen sonraki adım" : "Recommended next action"}</Text>
               {openIssues ? (
-                <><Text as="p">Start with the {summary.critical} critical and {summary.needsWork} lower-priority product findings.</Text><Button variant="primary" url="/app/seo-audit">Review and improve products</Button></>
+                <><Text as="p">Start with the {summary.critical} critical and {summary.needsWork} lower-priority product findings.</Text><Button variant="primary" url="/app/seo-audit">{L("Review and improve products")}</Button></>
               ) : (
-                <><Text as="p" tone="success">The scanned products have no material SEO issues.</Text><Button url="/app/seo-tools">Open SEO tools</Button></>
+                <><Text as="p" tone="success">{L("The scanned products have no material SEO issues.")}</Text><Button url="/app/seo-tools">{L("Open SEO tools")}</Button></>
               )}
             </BlockStack>
           </Card> : null}
@@ -350,7 +340,7 @@ export default function AppIndex() {
                     <Button size="slim" variant="primary" url={contextHref("/app/seo-audit")}>{isTurkish ? "Sorunları incele" : "Review issues"}</Button>
                   </> : <>
                     <Text as="p" variant="bodySm" tone="success">{isTurkish ? "Taranan ürünlerde önemli sorun yok." : "No material issues in the scanned products."}</Text>
-                    <Button size="slim" url={contextHref("/app/seo-tools")}>{isTurkish ? "SEO araçlarını aç" : "Open SEO tools"}</Button>
+                    <Button size="slim" url={contextHref("/app/seo-tools")}>{isTurkish ? "SEO araçlarını aç" : L("Open SEO tools")}</Button>
                   </>}
                 </BlockStack>
               </Box>
@@ -365,10 +355,10 @@ export default function AppIndex() {
               <Button variant="plain" url={contextHref("/app/seo-audit")}>{isTurkish ? "Denetimi aç" : "Open audit"}</Button>
             </InlineStack>
             <InlineStack gap="200" wrap>
-              <Button variant="plain" url="/app/seo-audit?issue=meta_title"><Badge tone={issueCounts.missingTitle ? "critical" : "success"}>{`Missing titles: ${issueCounts.missingTitle}`}</Badge></Button>
-              <Button variant="plain" url="/app/seo-audit?issue=meta_description"><Badge tone={issueCounts.missingDescription ? "critical" : "success"}>{`Missing descriptions: ${issueCounts.missingDescription}`}</Badge></Button>
-              <Button variant="plain" url="/app/seo-audit?issue=missing_alt"><Badge tone={issueCounts.missingAlt ? "warning" : "success"}>{`Missing ALT: ${issueCounts.missingAlt}`}</Badge></Button>
-              <Button variant="plain" url="/app/seo-audit?issue=duplicate_metadata"><Badge tone={issueCounts.duplicates ? "warning" : "success"}>{`Duplicate metadata: ${issueCounts.duplicates}`}</Badge></Button>
+              <Button variant="plain" url="/app/seo-audit?issue=meta_title"><Badge tone={issueCounts.missingTitle ? "critical" : "success"}>{`${L("Missing titles:")} ${issueCounts.missingTitle}`}</Badge></Button>
+              <Button variant="plain" url="/app/seo-audit?issue=meta_description"><Badge tone={issueCounts.missingDescription ? "critical" : "success"}>{`${L("Missing descriptions:")} ${issueCounts.missingDescription}`}</Badge></Button>
+              <Button variant="plain" url="/app/seo-audit?issue=missing_alt"><Badge tone={issueCounts.missingAlt ? "warning" : "success"}>{`${L("Missing ALT:")} ${issueCounts.missingAlt}`}</Badge></Button>
+              <Button variant="plain" url="/app/seo-audit?issue=duplicate_metadata"><Badge tone={issueCounts.duplicates ? "warning" : "success"}>{`${L("Duplicate metadata:")} ${issueCounts.duplicates}`}</Badge></Button>
             </InlineStack>
           </BlockStack>
         </Card> : null}
@@ -391,7 +381,7 @@ export default function AppIndex() {
         onClose={() => setPreferencesOpen(false)}
         title={isTurkish ? "Dashboard kartlarını özelleştir" : "Customize dashboard cards"}
         primaryAction={{ content: isTurkish ? "Kaydet" : "Save", onAction: savePreferences, loading: preferencesFetcher.state !== "idle" }}
-        secondaryActions={[{ content: isTurkish ? "İptal" : "Cancel", onAction: () => setPreferencesOpen(false) }]}
+        secondaryActions={[{ content: isTurkish ? "İptal" : L("Cancel"), onAction: () => setPreferencesOpen(false) }]}
       >
         <Modal.Section>
           <BlockStack gap="300">
@@ -408,6 +398,7 @@ export default function AppIndex() {
 export const headers = (headersArgs) => boundary.headers(headersArgs);
 
 export function ErrorBoundary() {
+  const L = useUiText();
   const err = useRouteError();
   if (
     isRouteErrorResponse(err) &&
@@ -417,7 +408,7 @@ export function ErrorBoundary() {
   ) {
     return boundary.error(err);
   }
-  const title = isRouteErrorResponse(err) ? `Error ${err.status}` : "Something went wrong";
+  const title = isRouteErrorResponse(err) ? `Error ${err.status}` : L("Something went wrong");
   const message = isRouteErrorResponse(err) ? err.data || err.statusText : err instanceof Error ? err.message : String(err);
-  return <Page fullWidth title="AI SEO Assistant"><ErrorState locale="en" title={title} message={message} retryAction={{ content: "Try again", onAction: () => window.location.reload() }} helpAction={{ content: "Open support", url: "/app/support" }} /></Page>;
+  return <Page fullWidth title="AI SEO Assistant"><ErrorState locale="en" title={title} message={message} retryAction={{ content: L("Try again"), onAction: () => window.location.reload() }} helpAction={{ content: L("Open support"), url: "/app/support" }} /></Page>;
 }
