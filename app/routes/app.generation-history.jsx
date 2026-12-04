@@ -215,7 +215,7 @@ function getProgress(job) {
       ? `${processed}/${total} Published`
       : `${total}/${total} Published`;
 
-    return { total, processed: Math.min(total, Math.max(0, processed)), label: doneLabel };
+    return { total, processed: Math.min(total, Math.max(0, processed)), label: doneLabel, labelKey: "{done}/{total} published", vars: { done: status === "running" || status === "queued" ? processed : total, total } };
   }
 
   const processed = Number(job?.okCount ?? 0) + Number(job?.failedCount ?? 0);
@@ -224,7 +224,7 @@ function getProgress(job) {
     ? `${processed}/${total} Generated`
     : `${total}/${total} Generated`;
 
-  return { total, processed: Math.min(total, Math.max(0, processed)), label: doneLabel };
+  return { total, processed: Math.min(total, Math.max(0, processed)), label: doneLabel, labelKey: "{done}/{total} generated", vars: { done: status === "running" || status === "queued" ? processed : total, total } };
 }
 
 function percent(processed, total) {
@@ -677,7 +677,7 @@ export default function GenerationHistory() {
               {formatDate(job.createdAt)}
             </Text>
             <Text as="span" variant="bodySm" tone="subdued">
-              Duration: {formatDuration(job.startedAt || job.createdAt, job.finishedAt)}
+              {L("Duration:")} {formatDuration(job.startedAt || job.createdAt, job.finishedAt)}
             </Text>
           </BlockStack>
         </IndexTable.Cell>
@@ -697,12 +697,12 @@ export default function GenerationHistory() {
         <IndexTable.Cell>
           <BlockStack gap="200">
             <Text as="span" variant="bodySm" tone="subdued">
-              {p.label}
+              {p.labelKey ? L(p.labelKey, p.vars) : p.label}
             </Text>
             <ProgressBar progress={v} />
             <InlineStack gap="200">
-              <Badge tone="success">{outcome.ok} succeeded</Badge>
-              {outcome.failed > 0 ? <Badge tone="critical">{outcome.failed} failed</Badge> : null}
+              <Badge tone="success">{L("{n} succeeded", { n: outcome.ok })}</Badge>
+              {outcome.failed > 0 ? <Badge tone="critical">{L("{n} failed", { n: outcome.failed })}</Badge> : null}
             </InlineStack>
           </BlockStack>
         </IndexTable.Cell>
@@ -781,7 +781,7 @@ export default function GenerationHistory() {
 
               <InlineStack align="space-between" blockAlign="center">
                 <Text as="h2" variant="headingMd">
-                  Jobs
+                  {L("Jobs")}
                 </Text>
 
                 <InlineStack gap="200">
