@@ -129,6 +129,7 @@ export const TR = {
   "Product SEO": "Ürün SEO",
   "Blog SEO": "Blog SEO",
   "Image ALT": "Görsel ALT",
+  "Image ALT text": "Görsel ALT metni",
   "Collection SEO": "Koleksiyon SEO",
   "Page SEO": "Sayfa SEO",
   // --- Billing, history list, dashboard, audit, onboarding, settings

@@ -292,7 +292,6 @@ export default function Billing() {
             )}
             <InlineStack gap="200" align="end">
               <Button variant="plain" onClick={refreshBilling} loading={isSubmitting}>{L("Refresh billing status")}</Button>
-              {proActive ? <Button onClick={() => openConfirmation("manage_plan")}>{L("Manage plan")}</Button> : null}
             </InlineStack>
           </BlockStack>
         </Card>
