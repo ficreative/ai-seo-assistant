@@ -119,19 +119,19 @@ function computeQuality({ title, desc, settings }) {
   const checks = [
     {
       key: "title_len",
-      label: `Title length ≤ ${maxTitle}`,
+      label: `Title length ≤ ${maxTitle}`, textKey: "Title length ≤ {n}", vars: { n: maxTitle },
       ok: String(title || "").length > 0 && String(title || "").length <= maxTitle,
     },
     {
       key: "desc_len",
-      label: `Description length ≤ ${maxDesc}`,
+      label: `Description length ≤ ${maxDesc}`, textKey: "Description length ≤ {n}", vars: { n: maxDesc },
       ok: String(desc || "").length > 0 && String(desc || "").length <= maxDesc,
     },
     ...(target
       ? [
           {
             key: "target_kw",
-            label: `Includes target keyword: ${target}`,
+            label: `Includes target keyword: ${target}`, textKey: "Includes target keyword: {kw}", vars: { kw: target },
             ok: includesAny(combined, [target]),
           },
         ]
@@ -140,7 +140,7 @@ function computeQuality({ title, desc, settings }) {
       ? [
           {
             key: "required_kws",
-            label: `Includes required keywords (${required.length})`,
+            label: `Includes required keywords (${required.length})`, textKey: "Includes required keywords ({n})", vars: { n: required.length },
             ok: includesAll(combined, required),
           },
         ]
@@ -149,7 +149,7 @@ function computeQuality({ title, desc, settings }) {
       ? [
           {
             key: "banned",
-            label: `Avoids banned words (${banned.length})`,
+            label: `Avoids banned words (${banned.length})`, textKey: "Avoids banned words ({n})", vars: { n: banned.length },
             ok: !includesAny(combined, banned),
           },
         ]
@@ -1748,9 +1748,9 @@ export default function GenerationDetails() {
             <BlockStack gap="300">
               <Text as="h2" variant="headingMd">{L("Progress timeline")}</Text>
               <InlineStack gap="300" wrap>
-                <Text as="p" variant="bodySm" tone="subdued">Generation: {genOk}/{total}</Text>
-                {(phase === "publishing" || phase === "published") ? <Text as="p" variant="bodySm" tone="subdued">Publish: {pubOk}/{publishTotal}</Text> : null}
-                {genFailed || pubFailed ? <Badge tone="critical">{genFailed + pubFailed} failed</Badge> : null}
+                <Text as="p" variant="bodySm" tone="subdued">{L("Generation: {ok}/{total}", { ok: genOk, total })}</Text>
+                {(phase === "publishing" || phase === "published") ? <Text as="p" variant="bodySm" tone="subdued">{L("Publish: {ok}/{total}", { ok: pubOk, total: publishTotal })}</Text> : null}
+                {genFailed || pubFailed ? <Badge tone="critical">{L("{n} failed", { n: genFailed + pubFailed })}</Badge> : null}
               </InlineStack>
               <ProgressBar progress={phase === "publishing" || phase === "published" ? Math.round((pubProcessed / Math.max(1, publishTotal)) * 100) : Math.round((genProcessed / Math.max(1, total)) * 100)} accessibilityLabel={L("Job progress")} />
               <InlineStack gap="200" blockAlign="center" wrap>
@@ -2131,7 +2131,7 @@ export default function GenerationDetails() {
                             <Text as="p" fontWeight="semibold">
                               {it.productTitle || `Product #${pid}`}
                             </Text>
-                            <Badge tone="info">{`ID: ${pid}`}</Badge>
+                            {showTech ? <Badge tone="info">{`ID: ${pid}`}</Badge> : null}
                           </InlineStack>
 
                           <InlineStack gap="200" blockAlign="center">
@@ -2326,7 +2326,7 @@ export default function GenerationDetails() {
         {q.checks.map((c) => (
           <InlineStack key={c.key} align="space-between" blockAlign="center">
             <Text as="span" variant="bodySm">
-              {c.label}
+              {c.textKey ? L(c.textKey, c.vars) : c.label}
             </Text>
             <Badge tone={c.ok ? "success" : "critical"}>{c.ok ? "OK" : "Fix"}</Badge>
           </InlineStack>
