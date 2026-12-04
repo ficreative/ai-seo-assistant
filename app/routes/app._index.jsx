@@ -14,6 +14,7 @@ import { createGenerateJob } from "../jobs.server.js";
 import { enqueueSeoJob } from "../queue.server.js";
 import { adminLocaleFromRequest, resolveOutputLanguage } from "../output-language.js";
 import { selectQuickWinProducts } from "../quick-win.js";
+import { computeSetupSteps } from "../setup-steps.js";
 import { getAutomationSetting, getAutomationStats } from "../automation.server.js";
 
 function formatDate(value) {
@@ -96,6 +97,18 @@ export const loader = async ({ request }) => {
   ]);
   const automation = { isPro: Boolean(billingContext.isPro), mode: automationRow?.mode || "off", ...automationStats };
 
+  // Setup checklist (replaces the old Get started page) until done or dismissed.
+  let setup = null;
+  if (!savedSettings.setupDismissed) {
+    const [productJobs, imageJobs, publishedJobs] = await Promise.all([
+      prisma.seoJob.count({ where: { shop: session.shop, jobType: "PRODUCT_SEO" } }),
+      prisma.seoJob.count({ where: { shop: session.shop, jobType: "ALT_TEXT_IMAGES" } }),
+      prisma.seoJob.count({ where: { shop: session.shop, publishOkCount: { gt: 0 } } }),
+    ]);
+    const computed = computeSetupSteps({ settings: savedSettings, productJobs, imageJobs, publishedJobs, automationMode: automation.mode, isPro: automation.isPro });
+    if (!computed.complete) setup = computed;
+  }
+
   // First-run quick win: only for shops that have never generated anything.
   let quickWin = null;
   // `?preview=quickwin` lets us check the card on a store that already has history.
@@ -108,6 +121,7 @@ export const loader = async ({ request }) => {
 
   return {
     quickWin,
+    setup,
     automation,
     audit,
     auditLimited: scan.truncated,
@@ -177,6 +191,20 @@ export const action = async ({ request }) => {
     await enqueueSeoJob(job.id, "generate");
     return { ok: true, jobId: job.id };
   }
+  if (intent === "dismiss_setup") {
+    const shopResponse = await admin.graphql(`#graphql
+      query DashboardSetupOwner { shop { id metafield(namespace: "ai_seo_assistant", key: "settings") { value } } }
+    `);
+    const shopJson = await shopResponse.json();
+    const shop = shopJson?.data?.shop;
+    if (!shop?.id) return { ok: false, error: "Shop not found" };
+    let current = {};
+    try { current = JSON.parse(shop.metafield?.value || "{}"); } catch { current = {}; }
+    await admin.graphql(`#graphql
+      mutation DismissSetup($metafields: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $metafields) { userErrors { message } } }
+    `, { variables: { metafields: [{ ownerId: shop.id, namespace: "ai_seo_assistant", key: "settings", type: "json", value: JSON.stringify({ ...current, setupDismissed: true }) }] } });
+    return { ok: true, dismissed: true };
+  }
   if (intent === "mark_all_notifications_read") {
     await prisma.appNotification.updateMany({ where: { shop: session.shop, readAt: null }, data: { readAt: new Date() } });
     return { ok: true, all: true };
@@ -190,16 +218,12 @@ export const action = async ({ request }) => {
 
 export default function AppIndex() {
   const L = useUiText();
-  const { audit, auditLimited, scannedAt, recentJobs, locale, range, snapshots, notifications, dashboardCards, quickWin, automation } = useLoaderData();
+  const { audit, scannedAt, recentJobs, locale, range, snapshots, notifications, quickWin, setup, automation } = useLoaderData();
   const notificationFetcher = useFetcher();
-  const preferencesFetcher = useFetcher();
-  const revalidator = useRevalidator();
-  const [preferencesOpen, setPreferencesOpen] = useState(false);
-  const [selectedCards, setSelectedCards] = useState({ ...DEFAULT_DASHBOARD_CARDS, ...dashboardCards });
+  const setupFetcher = useFetcher();
   const location = useLocation();
   const navigate = useNavigate();
   const isTurkish = String(locale).toLowerCase().startsWith("tr");
-  const t = createTranslator(locale);
   const { summary } = audit;
   const openIssues = summary.needsWork + summary.critical;
   const issueCounts = useMemoIssueCounts(audit.rows);
@@ -207,190 +231,172 @@ export default function AppIndex() {
   const latestSnapshot = snapshots.at(-1);
   const previousSnapshot = snapshots.at(-2);
   const trendDelta = latestSnapshot && previousSnapshot ? latestSnapshot.averageScore - previousSnapshot.averageScore : null;
-  const unreadCount = notifications.filter((item) => !item.readAt).length;
+  const unread = notifications.filter((item) => !item.readAt);
   const failedJobs = recentJobs.filter((job) => job.status === "failed").length;
-  const cardOptions = [
-    { id: "notifications", label: isTurkish ? "Bildirimler" : "Notifications" },
-    { id: "metrics", label: isTurkish ? "SEO metrikleri" : "SEO metrics" },
-    { id: "trend", label: isTurkish ? "Skor trendi" : "Score trend" },
-    { id: "nextAction", label: isTurkish ? "Önerilen sonraki adım" : "Recommended next action" },
-    { id: "quickActions", label: isTurkish ? "Hızlı işlemler" : "Quick actions" },
-    { id: "issues", label: isTurkish ? "Sorun özeti" : "Issue breakdown" },
-    { id: "recentJobs", label: isTurkish ? "Son üretimler" : "Recent generations" },
-  ];
-  const savePreferences = () => {
-    const formData = new FormData();
-    formData.set("_action", "save_dashboard_cards");
-    formData.set("dashboardCards", JSON.stringify(selectedCards));
-    preferencesFetcher.submit(formData, { method: "post" });
-    setPreferencesOpen(false);
-  };
-  const resetPreferences = () => setSelectedCards({ ...DEFAULT_DASHBOARD_CARDS });
-  const updateRange = (nextRange) => {
-    const params = new URLSearchParams(location.search);
-    params.set("range", nextRange);
-    navigate(`${location.pathname}?${params.toString()}`);
-  };
+  const setupHidden = setupFetcher.data?.dismissed;
   const contextHref = (path) => {
     const [pathname, existingQuery] = String(path).split("?");
     const qs = new URLSearchParams(existingQuery || "");
     const current = new URLSearchParams(location.search || "");
-    for (const [key, value] of current.entries()) if (!qs.has(key)) qs.set(key, value);
+    for (const [key, value] of current.entries()) if (!qs.has(key) && key !== "fresh") qs.set(key, value);
     return `${pathname}${qs.toString() ? `?${qs.toString()}` : ""}`;
   };
+  const refreshScan = () => {
+    const next = new URLSearchParams(location.search);
+    next.set("fresh", "1");
+    navigate(`${location.pathname}?${next.toString()}`, { replace: true, preventScrollReset: true });
+  };
+  const updateRange = (nextRange) => {
+    const params = new URLSearchParams(location.search);
+    params.set("range", nextRange);
+    navigate(`${location.pathname}?${params.toString()}`, { preventScrollReset: true });
+  };
+  const scoreTone = summary.averageScore >= 85 ? "success" : summary.averageScore >= 60 ? "highlight" : "critical";
+  const phaseText = (job) => L({ generated: "Generated", published: "Published", publishing: "Publishing", generating: "Generating" }[job.phase] || ({ failed: "Failed", queued: "Queued", running: "Running", success: "Success" }[job.status] || "Queued"));
 
   return (
-    <Page fullWidth title={t("appName")} subtitle={isTurkish ? "Katalog sağlığınız ve son optimizasyon işlemleriniz." : "Your catalog health and recent optimization activity."} primaryAction={{ content: isTurkish ? "SEO denetimini aç" : "Open SEO Audit", url: "/app/seo-audit" }} secondaryActions={[{ content: isTurkish ? "Kartları özelleştir" : "Customize cards", onAction: () => setPreferencesOpen(true) }]}>
+    <Page title={L("AI SEO Assistant")} subtitle={L("Your catalog health and the next steps to improve it.")}>
       <BlockStack gap="400">
         {quickWin ? <QuickWinCard quickWin={quickWin} isTurkish={isTurkish} /> : null}
-        {!quickWin && automation ? (
-          <Banner
-            tone={automation.mode !== "off" ? "success" : "info"}
-            title={automation.mode !== "off"
-              ? (isTurkish ? "Otomatik mod açık" : "Automatic mode is on")
-              : (isTurkish ? "Yeni ürünleri otomatik optimize edin" : "Optimize new products automatically")}
-            action={{ content: automation.mode !== "off" ? (isTurkish ? "Ayarları aç" : "Open settings") : automation.isPro ? (isTurkish ? "Otomatik modu aç" : "Turn on automatic mode") : (isTurkish ? "Pro'yu incele" : "See Pro"), url: contextHref(automation.isPro || automation.mode !== "off" ? "/app/settings" : "/app/billing") }}
-          >
-            {automation.mode !== "off"
-              ? (isTurkish ? `Son 30 günde ${automation.generated} öğe otomatik hazırlandı, ${automation.published} tanesi yayınlandı.` : `In the last 30 days ${automation.generated} items were prepared automatically and ${automation.published} were published.`)
-              : (isTurkish ? "Yeni eklenen veya güncellenen ürünlerde eksik meta etiketler ve ALT metinleri arka planda hazırlansın. Mevcut metinlerinize dokunulmaz." : "Missing meta tags and ALT text on new or updated products are prepared in the background. Your existing text is never changed.")}
-          </Banner>
-        ) : null}
-        <Banner tone="info" action={{ content: isTurkish ? "Yenile" : "Refresh", onAction: () => { const next = new URLSearchParams(location.search); next.set("fresh", "1"); navigate(`${location.pathname}?${next.toString()}`, { replace: true, preventScrollReset: true }); }, loading: revalidator.state !== "idle" }}>
-          {auditLimited ? (isTurkish ? `SEO skoru en son güncellenen ${summary.products} ürüne göre hesaplanır (SEO Denetimi ile aynı). ` : `The SEO score covers the ${summary.products} most recently updated products (same as SEO Audit). `) : ""}
-          {isTurkish ? `Son tarama: ${formatDate(scannedAt)} · ${summary.products} ürün kontrol edildi.` : `Last scan: ${formatDate(scannedAt)} · ${summary.products} products checked.`}
-        </Banner>
-        {failedJobs ? <Banner tone="warning" title={L("{n} generation(s) need attention", { n: failedJobs })} action={{ content: L("Review history"), url: "/app/generation-history?status=failed" }}>{L("Some recent SEO generations failed and can be retried from Generation History.")}</Banner> : null}
-        <Card>
-          <InlineGrid columns={{ xs: 1, sm: 3 }} gap="400">
-            <BlockStack gap="100">
-              <Text as="p" tone="subdued">{isTurkish ? "Mevcut SEO sağlığı" : "Current SEO health"}</Text>
-              <Text as="p" variant="heading2xl">{summary.averageScore}/100</Text>
-              <Text as="p" variant="bodySm" tone={trendDelta === null ? "subdued" : trendDelta >= 0 ? "success" : "critical"}>
-                {trendDelta === null ? (isTurkish ? "Karşılaştırma için bir tarama daha gerekir" : "Run another scan to compare") : `${trendDelta >= 0 ? "+" : ""}${trendDelta} ${isTurkish ? "son ölçüme göre" : "vs. previous snapshot"}`}
-              </Text>
-            </BlockStack>
-            <BlockStack gap="100">
-              <Text as="p" tone="subdued">{isTurkish ? "Öncelikli fırsat" : "Priority opportunity"}</Text>
-              <Text as="p" variant="headingLg">{openIssues} {isTurkish ? "ürün" : "products"}</Text>
-              <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? "İyileştirme bekleyen kayıt" : "Records ready for improvement"}</Text>
-            </BlockStack>
-            <BlockStack gap="200" align="end">
-              <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? `Son tarama ${formatDate(scannedAt)}` : `Last scan ${formatDate(scannedAt)}`}</Text>
-              <Button variant="primary" url={contextHref(openIssues ? "/app/seo-audit?grade=attention" : "/app/seo-tools")}>{openIssues ? (isTurkish ? "Öncelikli sorunları incele" : "Review priority issues") : (isTurkish ? "SEO araçlarını aç" : L("Open SEO tools"))}</Button>
-            </BlockStack>
-          </InlineGrid>
-        </Card>
-        {selectedCards.notifications ? <Card>
-          <BlockStack gap="300">
-            <InlineStack align="space-between" blockAlign="center"><Text as="h2" variant="headingMd">{t("notifications")}</Text><InlineStack gap="200" blockAlign="center"><Badge tone={unreadCount ? "attention" : "success"}>{unreadCount} {isTurkish ? "okunmamış" : "unread"}</Badge>{unreadCount ? <notificationFetcher.Form method="post"><input type="hidden" name="_action" value="mark_all_notifications_read" /><Button size="slim" submit>{isTurkish ? "Tümünü okundu işaretle" : "Mark all as read"}</Button></notificationFetcher.Form> : null}</InlineStack></InlineStack>
-            {notifications.length ? notifications.map((notification) => (
-              <Box key={notification.id} padding="200" background={notification.readAt ? undefined : "bg-surface-secondary"} borderRadius="200">
-                <InlineStack align="space-between" blockAlign="center" gap="300">
-                  <BlockStack gap="050"><Text as="p" fontWeight="semibold">{notification.title}</Text><Text as="p" variant="bodySm" tone="subdued">{notification.body}</Text></BlockStack>
-                  <InlineStack gap="200"><Button size="slim" url={notification.href || undefined} disabled={!notification.href}>{t("open")}</Button>{!notification.readAt ? <notificationFetcher.Form method="post"><input type="hidden" name="_action" value="mark_notification_read" /><input type="hidden" name="id" value={notification.id} /><Button size="slim" submit>{t("markRead")}</Button></notificationFetcher.Form> : <Badge tone="success">{t("read")}</Badge>}</InlineStack>
-                </InlineStack>
-              </Box>
-            )) : <Text as="p" tone="subdued">{t("noNotifications")}</Text>}
-          </BlockStack>
-        </Card> : null}
-        {selectedCards.metrics ? <InlineGrid columns={{ xs: 1, sm: 2, md: 4 }} gap="300">
-          <Card><BlockStack gap="200"><Text as="p" tone="subdued">{isTurkish ? "SEO sağlığı" : "SEO health"}</Text><Text as="p" variant="heading2xl">{summary.averageScore}/100</Text><ProgressBar progress={summary.averageScore} tone={summary.averageScore >= 85 ? "success" : "highlight"} /><Button variant="plain" url={contextHref("/app/seo-audit")}>{isTurkish ? "Denetimi aç" : "Open audit"}</Button></BlockStack></Card>
-          <Card><BlockStack gap="100"><Text as="p" tone="subdued">{isTurkish ? "Kontrol edilen ürün" : "Products checked"}</Text><Text as="p" variant="heading2xl">{summary.products}</Text><Text as="p" variant="bodySm" tone="subdued">{isTurkish ? "Son tarama kapsamı" : "Latest scan coverage"}</Text><Button variant="plain" url={contextHref("/app/seo-audit")}>{isTurkish ? "Ürünleri incele" : "Review products"}</Button></BlockStack></Card>
-          <Card><BlockStack gap="100"><Text as="p" tone="subdued">{isTurkish ? "Sağlıklı ürün" : "Healthy products"}</Text><Text as="p" variant="heading2xl">{summary.good}</Text><Text as="p" variant="bodySm" tone="success">{summary.products ? Math.round((summary.good / summary.products) * 100) : 0}% {isTurkish ? "katalog" : "of scanned catalog"}</Text><Button variant="plain" url={contextHref("/app/seo-audit?grade=good")}>{isTurkish ? "Sağlıklıları gör" : "View healthy products"}</Button></BlockStack></Card>
-          <Card><BlockStack gap="100"><Text as="p" tone="subdued">{isTurkish ? "Dikkat gereken" : "Need attention"}</Text><Text as="p" variant="heading2xl">{openIssues}</Text><Text as="p" variant="bodySm" tone={openIssues ? "warning" : "success"}>{openIssues ? (isTurkish ? "İnceleme önerilir" : "Review recommended") : (isTurkish ? "Aksiyon gerekmiyor" : "No action needed")}</Text><Button variant="plain" url={contextHref("/app/seo-audit?grade=attention")}>{isTurkish ? "Sorunları incele" : "Review issues"}</Button></BlockStack></Card>
-        </InlineGrid> : null}
 
-        <InlineGrid columns={{ xs: 1, md: 2 }} gap="400">
-          {selectedCards.trend ? <Card>
+        {!quickWin && setup && !setupHidden ? (
+          <Card>
             <BlockStack gap="300">
               <InlineStack align="space-between" blockAlign="center">
-                <BlockStack gap="050"><Text as="h2" variant="headingMd">{isTurkish ? "SEO skor trendi" : "SEO score trend"}</Text><Text as="p" variant="bodySm" tone="subdued">{trendDelta === null ? (isTurkish ? "Karşılaştırma verisi bekleniyor" : "Waiting for comparison data") : `${trendDelta >= 0 ? "+" : ""}${trendDelta} ${isTurkish ? "puan" : "points"}`}</Text></BlockStack>
-                <Select label={isTurkish ? "Dönem" : "Range"} labelHidden value={range} onChange={updateRange} options={[{ label: isTurkish ? "Son 7 gün" : L("Last 7 days"), value: "7" }, { label: isTurkish ? "Son 30 gün" : L("Last 30 days"), value: "30" }, { label: isTurkish ? "Son 90 gün" : "Last 90 days", value: "90" }]} />
+                <BlockStack gap="050">
+                  <Text as="h2" variant="headingMd">{L("Setup checklist")}</Text>
+                  <Text as="p" variant="bodySm" tone="subdued">{L("{done} of {total} steps done", { done: setup.doneCount, total: setup.total })}</Text>
+                </BlockStack>
+                <setupFetcher.Form method="post"><input type="hidden" name="_action" value="dismiss_setup" /><Button variant="plain" submit>{L("Hide")}</Button></setupFetcher.Form>
               </InlineStack>
-              {snapshots.length > 1 ? <InlineStack gap="100" blockAlign="end" wrap={false}>{snapshots.map((snapshot) => <Tooltip key={snapshot.createdAt} content={`${formatDate(snapshot.createdAt)} · ${snapshot.averageScore}/100`}><Box background="bg-surface-secondary" borderRadius="100" minWidth="16px" minHeight={`${Math.max(12, Math.round((snapshot.averageScore / maxScore) * 96))}px`} accessibilityLabel={`${formatDate(snapshot.createdAt)}: ${snapshot.averageScore}/100`} /></Tooltip>)}</InlineStack> : <Text as="p" tone="subdued">{isTurkish ? "Skor geçmişini görmek için birkaç tarama daha yapın." : "Run a few more scans to see the score history."}</Text>}
-              <Text as="p" variant="bodySm" tone="subdued">{latestSnapshot ? (isTurkish ? `Son ölçüm: ${latestSnapshot.averageScore}/100` : `Latest snapshot: ${latestSnapshot.averageScore}/100`) : (isTurkish ? "Henüz ölçüm yok" : "No snapshots yet")}</Text>
+              <ProgressBar progress={Math.round((setup.doneCount / setup.total) * 100)} tone="success" size="small" />
+              <BlockStack gap="200">
+                {setup.steps.map((step) => (
+                  <InlineStack key={step.key} align="space-between" blockAlign="center" gap="300" wrap={false}>
+                    <InlineStack gap="300" blockAlign="center" wrap={false}>
+                      <Badge tone={step.done ? "success" : step.key === setup.nextKey ? "attention" : undefined}>{step.done ? L("Done") : step.key === setup.nextKey ? L("Next") : L("To do")}</Badge>
+                      <BlockStack gap="050">
+                        <Text as="p" fontWeight={step.key === setup.nextKey ? "semibold" : "regular"}>{L(step.title)}</Text>
+                        {step.key === setup.nextKey ? <Text as="p" variant="bodySm" tone="subdued">{L(step.description)}</Text> : null}
+                      </BlockStack>
+                    </InlineStack>
+                    {!step.done ? <Button size="slim" variant={step.key === setup.nextKey ? "primary" : "secondary"} url={contextHref(step.href)}>{L(step.cta)}</Button> : null}
+                  </InlineStack>
+                ))}
+              </BlockStack>
             </BlockStack>
-          </Card> : null}
-          {selectedCards.nextAction ? <Card>
-            <BlockStack gap="300">
-                <Text as="h2" variant="headingMd">{isTurkish ? "Önerilen sonraki adım" : "Recommended next action"}</Text>
-              {openIssues ? (
-                <><Text as="p">Start with the {summary.critical} critical and {summary.needsWork} lower-priority product findings.</Text><Button variant="primary" url="/app/seo-audit">{L("Review and improve products")}</Button></>
-              ) : (
-                <><Text as="p" tone="success">{L("The scanned products have no material SEO issues.")}</Text><Button url="/app/seo-tools">{L("Open SEO tools")}</Button></>
-              )}
-            </BlockStack>
-          </Card> : null}
-          {selectedCards.quickActions ? <Card>
-            <InlineGrid columns={{ xs: 1, sm: 2 }} gap="400">
+          </Card>
+        ) : null}
+
+        {failedJobs ? <Banner tone="warning" title={L("{n} generation(s) need attention", { n: failedJobs })} action={{ content: L("Review history"), url: contextHref("/app/generation-history?status=failed") }}>{L("Some recent SEO generations failed and can be retried from Generation History.")}</Banner> : null}
+
+        <Card>
+          <BlockStack gap="400">
+            <InlineGrid columns={{ xs: 1, md: "2fr 3fr" }} gap="500">
+              <BlockStack gap="200">
+                <Text as="p" tone="subdued">{L("SEO health")}</Text>
+                <InlineStack gap="200" blockAlign="end">
+                  <Text as="p" variant="heading3xl">{summary.averageScore}</Text>
+                  <Text as="p" variant="headingMd" tone="subdued">/100</Text>
+                  {trendDelta ? <Badge tone={trendDelta > 0 ? "success" : "critical"}>{`${trendDelta > 0 ? "+" : ""}${trendDelta}`}</Badge> : null}
+                </InlineStack>
+                <ProgressBar progress={summary.averageScore} tone={scoreTone} size="small" />
+                <Text as="p" variant="bodySm" tone="subdued">
+                  {L("{good} of {total} products are healthy", { good: summary.good, total: summary.products })}
+                </Text>
+              </BlockStack>
               <BlockStack gap="300">
-                <Text as="h2" variant="headingMd">{t("quickActions")}</Text>
+                <Text as="h2" variant="headingMd">
+                  {openIssues ? L("{n} products can be improved", { n: openIssues }) : L("The scanned products have no material SEO issues.")}
+                </Text>
                 <InlineStack gap="200" wrap>
-                  <Button url={contextHref("/app/seo-tools")}>{isTurkish ? "Ürün SEO'su üret" : "Generate product SEO"}</Button>
-                  <Button url={contextHref("/app/seo-tools?tab=images")}>{isTurkish ? "ALT metni üret" : "Generate ALT text"}</Button>
-                  <Button url={contextHref("/app/onboarding")}>{isTurkish ? "Kurulum rehberi" : "Setup guide"}</Button>
+                  <Button variant="plain" url={contextHref("/app/seo-audit?issue=meta_title")}><Badge tone={issueCounts.missingTitle ? "critical" : "success"}>{`${L("Missing titles:")} ${issueCounts.missingTitle}`}</Badge></Button>
+                  <Button variant="plain" url={contextHref("/app/seo-audit?issue=meta_description")}><Badge tone={issueCounts.missingDescription ? "critical" : "success"}>{`${L("Missing descriptions:")} ${issueCounts.missingDescription}`}</Badge></Button>
+                  <Button variant="plain" url={contextHref("/app/seo-audit?issue=missing_alt")}><Badge tone={issueCounts.missingAlt ? "warning" : "success"}>{`${L("Missing ALT:")} ${issueCounts.missingAlt}`}</Badge></Button>
+                  <Button variant="plain" url={contextHref("/app/seo-audit?issue=duplicate_metadata")}><Badge tone={issueCounts.duplicates ? "warning" : "success"}>{`${L("Duplicate metadata:")} ${issueCounts.duplicates}`}</Badge></Button>
+                </InlineStack>
+                <InlineStack gap="200" wrap>
+                  <Button variant="primary" url={contextHref(openIssues ? "/app/seo-audit?grade=attention" : "/app/seo-tools")}>{openIssues ? L("Review and improve products") : L("Open SEO tools")}</Button>
+                  <Button url={contextHref("/app/seo-tools?tab=images")}>{L("Generate ALT text")}</Button>
                 </InlineStack>
               </BlockStack>
-              <Box background="bg-surface-secondary" borderRadius="200" padding="300">
-                <BlockStack gap="200">
-                  <Text as="h3" variant="headingSm">{isTurkish ? "Önerilen sonraki adım" : "Recommended next step"}</Text>
-                  {openIssues ? <>
-                    <Text as="p" variant="bodySm">{isTurkish ? `${openIssues} ürün için iyileştirme önerisi hazır.` : `${openIssues} products have improvement opportunities.`}</Text>
-                    <Button size="slim" variant="primary" url={contextHref("/app/seo-audit")}>{isTurkish ? "Sorunları incele" : "Review issues"}</Button>
-                  </> : <>
-                    <Text as="p" variant="bodySm" tone="success">{isTurkish ? "Taranan ürünlerde önemli sorun yok." : "No material issues in the scanned products."}</Text>
-                    <Button size="slim" url={contextHref("/app/seo-tools")}>{isTurkish ? "SEO araçlarını aç" : L("Open SEO tools")}</Button>
-                  </>}
-                </BlockStack>
-              </Box>
             </InlineGrid>
-          </Card> : null}
-        </InlineGrid>
-
-        {selectedCards.issues ? <Card>
-          <BlockStack gap="300">
-            <InlineStack align="space-between" blockAlign="center">
-                <Text as="h2" variant="headingMd">{isTurkish ? "Sorun özeti" : "Issue breakdown"}</Text>
-              <Button variant="plain" url={contextHref("/app/seo-audit")}>{isTurkish ? "Denetimi aç" : "Open audit"}</Button>
-            </InlineStack>
-            <InlineStack gap="200" wrap>
-              <Button variant="plain" url="/app/seo-audit?issue=meta_title"><Badge tone={issueCounts.missingTitle ? "critical" : "success"}>{`${L("Missing titles:")} ${issueCounts.missingTitle}`}</Badge></Button>
-              <Button variant="plain" url="/app/seo-audit?issue=meta_description"><Badge tone={issueCounts.missingDescription ? "critical" : "success"}>{`${L("Missing descriptions:")} ${issueCounts.missingDescription}`}</Badge></Button>
-              <Button variant="plain" url="/app/seo-audit?issue=missing_alt"><Badge tone={issueCounts.missingAlt ? "warning" : "success"}>{`${L("Missing ALT:")} ${issueCounts.missingAlt}`}</Badge></Button>
-              <Button variant="plain" url="/app/seo-audit?issue=duplicate_metadata"><Badge tone={issueCounts.duplicates ? "warning" : "success"}>{`${L("Duplicate metadata:")} ${issueCounts.duplicates}`}</Badge></Button>
+            <Divider />
+            <InlineStack align="space-between" blockAlign="center" gap="200">
+              <Text as="p" variant="bodySm" tone="subdued">{L("Last scan: {date} · {n} products checked", { date: formatDate(scannedAt), n: summary.products })}</Text>
+              <Button variant="plain" onClick={refreshScan}>{L("Rescan")}</Button>
             </InlineStack>
           </BlockStack>
-        </Card> : null}
+        </Card>
 
-        {selectedCards.recentJobs ? <Card padding="0">
-          <Box padding="400"><InlineStack align="space-between"><Text as="h2" variant="headingMd">{t("recentGenerations")}</Text><Button variant="plain" url="/app/generation-history">{t("viewAll")}</Button></InlineStack></Box>
-          <Divider />
-          {recentJobs.length ? recentJobs.map((job) => (
-            <Box key={job.id} padding="400" borderBlockEndWidth="025" borderColor="border">
-              <InlineStack align="space-between" blockAlign="center" gap="300">
-                <BlockStack gap="100"><Text as="p" fontWeight="semibold">{jobLabel(job.jobType)}</Text><Text as="p" tone="subdued" variant="bodySm">{formatDate(job.createdAt)} · {job.total} item(s) · {Number(job.okCount || 0)} succeeded · {Number(job.failedCount || 0)} failed</Text></BlockStack>
-                <InlineStack gap="200" blockAlign="center"><Badge tone={job.status === "failed" ? "critical" : job.status === "success" ? "success" : "info"}>{job.phase || job.status}</Badge><Button url={`/app/generation-history/${encodeURIComponent(job.id)}`}>{t("open")}</Button></InlineStack>
+        {automation && !quickWin ? (
+          <Banner
+            tone={automation.mode !== "off" ? "success" : "info"}
+            title={automation.mode !== "off" ? L("Automatic mode is on") : L("Optimize new products automatically")}
+            action={{ content: automation.mode !== "off" ? L("Open settings") : automation.isPro ? L("Turn on automatic mode") : L("See Pro"), url: contextHref(automation.isPro || automation.mode !== "off" ? "/app/settings" : "/app/billing") }}
+          >
+            {automation.mode !== "off"
+              ? L("In the last 30 days {generated} items were prepared automatically and {published} were published.", { generated: automation.generated, published: automation.published })
+              : L("Missing meta tags and ALT text on new or updated products are prepared in the background. Your existing text is never changed.")}
+          </Banner>
+        ) : null}
+
+        {unread.length ? (
+          <Card>
+            <BlockStack gap="300">
+              <InlineStack align="space-between" blockAlign="center">
+                <Text as="h2" variant="headingMd">{L("Notifications")}</Text>
+                <notificationFetcher.Form method="post"><input type="hidden" name="_action" value="mark_all_notifications_read" /><Button size="slim" submit>{L("Mark all as read")}</Button></notificationFetcher.Form>
               </InlineStack>
-            </Box>
-          )) : <Box padding="500"><Text as="p" tone="subdued">{t("noJobs")}</Text></Box>}
-        </Card> : null}
+              {unread.map((notification) => (
+                <InlineStack key={notification.id} align="space-between" blockAlign="center" gap="300">
+                  <BlockStack gap="050"><Text as="p" fontWeight="semibold">{L(notification.title)}</Text><Text as="p" variant="bodySm" tone="subdued">{notification.body}</Text></BlockStack>
+                  {notification.href ? <Button size="slim" url={contextHref(notification.href)}>{L("Open")}</Button> : null}
+                </InlineStack>
+              ))}
+            </BlockStack>
+          </Card>
+        ) : null}
+
+        <InlineGrid columns={{ xs: 1, md: snapshots.length > 1 ? 2 : 1 }} gap="400">
+          <Card padding="0">
+            <Box padding="400"><InlineStack align="space-between"><Text as="h2" variant="headingMd">{L("Recent generations")}</Text><Button variant="plain" url={contextHref("/app/generation-history")}>{L("View all")}</Button></InlineStack></Box>
+            <Divider />
+            {recentJobs.length ? recentJobs.map((job) => (
+              <Box key={job.id} padding="300" paddingInline="400" borderBlockEndWidth="025" borderColor="border">
+                <InlineStack align="space-between" blockAlign="center" gap="300" wrap={false}>
+                  <BlockStack gap="050">
+                    <Text as="p" fontWeight="semibold">{L(jobLabel(job.jobType))}</Text>
+                    <Text as="p" tone="subdued" variant="bodySm">{`${formatDate(job.createdAt)} · ${L("{n} items", { n: job.total })}`}</Text>
+                  </BlockStack>
+                  <InlineStack gap="200" blockAlign="center" wrap={false}>
+                    <Badge tone={job.status === "failed" ? "critical" : job.phase === "published" ? "success" : "info"}>{phaseText(job)}</Badge>
+                    <Button size="slim" url={contextHref(`/app/generation-history/${encodeURIComponent(job.id)}`)}>{L("Open")}</Button>
+                  </InlineStack>
+                </InlineStack>
+              </Box>
+            )) : <Box padding="400"><Text as="p" tone="subdued">{L("No generations yet.")}</Text></Box>}
+          </Card>
+
+          {snapshots.length > 1 ? (
+            <Card>
+              <BlockStack gap="300">
+                <InlineStack align="space-between" blockAlign="center">
+                  <Text as="h2" variant="headingMd">{L("SEO score trend")}</Text>
+                  <Select label={L("Range")} labelHidden value={range} onChange={updateRange} options={[{ label: L("Last 7 days"), value: "7" }, { label: L("Last 30 days"), value: "30" }, { label: L("Last 90 days"), value: "90" }]} />
+                </InlineStack>
+                <InlineStack gap="100" blockAlign="end" wrap={false}>
+                  {snapshots.map((snapshot) => (
+                    <Tooltip key={snapshot.createdAt} content={`${formatDate(snapshot.createdAt)} · ${snapshot.averageScore}/100`}>
+                      <Box background="bg-fill-success-secondary" borderRadius="100" minWidth="14px" minHeight={`${Math.max(10, Math.round((snapshot.averageScore / maxScore) * 96))}px`} />
+                    </Tooltip>
+                  ))}
+                </InlineStack>
+              </BlockStack>
+            </Card>
+          ) : null}
+        </InlineGrid>
       </BlockStack>
-      <Modal
-        open={preferencesOpen}
-        onClose={() => setPreferencesOpen(false)}
-        title={isTurkish ? "Dashboard kartlarını özelleştir" : "Customize dashboard cards"}
-        primaryAction={{ content: isTurkish ? "Kaydet" : "Save", onAction: savePreferences, loading: preferencesFetcher.state !== "idle" }}
-        secondaryActions={[{ content: isTurkish ? "İptal" : L("Cancel"), onAction: () => setPreferencesOpen(false) }]}
-      >
-        <Modal.Section>
-          <BlockStack gap="300">
-            <Text as="p" tone="subdued">{isTurkish ? "Önemli kartları gösterin; tercihiniz bu mağazada kalıcı olarak saklanır." : "Show the cards that matter most to you. Your preference is saved for this store."}</Text>
-            {cardOptions.map((option) => <Checkbox key={option.id} label={option.label} checked={Boolean(selectedCards[option.id])} onChange={(checked) => setSelectedCards((current) => ({ ...current, [option.id]: checked }))} />)}
-            <Button onClick={resetPreferences}>{isTurkish ? "Varsayılana dön" : "Reset to defaults"}</Button>
-          </BlockStack>
-        </Modal.Section>
-      </Modal>
     </Page>
   );
 }
