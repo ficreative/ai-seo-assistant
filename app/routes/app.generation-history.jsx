@@ -227,6 +227,21 @@ function getProgress(job) {
   return { total, processed: Math.min(total, Math.max(0, processed)), label: doneLabel, labelKey: "{done}/{total} generated", vars: { done: status === "running" || status === "queued" ? processed : total, total } };
 }
 
+/** One merchant-facing state per job instead of separate phase and status columns. */
+function jobState(job) {
+  const status = normalizeStatus(job?.status);
+  const phase = normalizePhase(job?.phase);
+  if (status === "failed") return { tone: "critical", key: "Failed" };
+  if (status === "cancelled") return { tone: undefined, key: "Cancelled" };
+  if (status === "running" || status === "queued") {
+    if (phase === "publishing") return { tone: "info", key: "Publishing" };
+    if (status === "queued" && phase !== "generating") return { tone: "info", key: "Queued" };
+    return { tone: "info", key: "Generating" };
+  }
+  if (phase === "published") return { tone: "success", key: "Published" };
+  return { tone: "attention", key: "Ready for review" };
+}
+
 function percent(processed, total) {
   if (!total) return 0;
   const p = Math.round((Number(processed) / Number(total)) * 100);
@@ -644,7 +659,7 @@ export default function GenerationHistory() {
 
   /** -------- table markup -------- */
   const rowMarkup = rows.map((job, index) => {
-    const tone = statusTone(job.status);
+    const state = jobState(job);
     const p = getProgress(job);
     const v = percent(p.processed, p.total);
 
@@ -672,38 +687,25 @@ export default function GenerationHistory() {
         position={index}
       >
         <IndexTable.Cell>
-          <BlockStack gap="100">
-            <Text as="span" variant="bodyMd" fontWeight="semibold">
-              {formatDate(job.createdAt)}
-            </Text>
+          <BlockStack gap="050">
+            <Text as="span" variant="bodyMd" fontWeight="semibold">{L(jobTypeLabel(job.jobType))}</Text>
             <Text as="span" variant="bodySm" tone="subdued">
-              {L("Duration:")} {formatDuration(job.startedAt || job.createdAt, job.finishedAt)}
+              {`${formatDate(job.createdAt)} · ${L("{n} items", { n: Number(job.total || 0) })}`}
             </Text>
           </BlockStack>
         </IndexTable.Cell>
 
         <IndexTable.Cell>
-          <Badge tone="subdued">{L(jobTypeLabel(job.jobType))}</Badge>
+          <Badge tone={state.tone}>{L(state.key)}</Badge>
         </IndexTable.Cell>
 
         <IndexTable.Cell>
-          <Badge tone="subdued">{L(phaseLabel(job.phase))}</Badge>
-        </IndexTable.Cell>
-
-        <IndexTable.Cell>
-          <Badge tone={tone}>{L(statusLabel(job.status))}</Badge>
-        </IndexTable.Cell>
-
-        <IndexTable.Cell>
-          <BlockStack gap="200">
-            <Text as="span" variant="bodySm" tone="subdued">
-              {p.labelKey ? L(p.labelKey, p.vars) : p.label}
-            </Text>
-            <ProgressBar progress={v} />
-            <InlineStack gap="200">
-              <Badge tone="success">{L("{n} succeeded", { n: outcome.ok })}</Badge>
+          <BlockStack gap="100">
+            <InlineStack gap="200" blockAlign="center">
+              <Text as="span" variant="bodySm">{p.labelKey ? L(p.labelKey, p.vars) : p.label}</Text>
               {outcome.failed > 0 ? <Badge tone="critical">{L("{n} failed", { n: outcome.failed })}</Badge> : null}
             </InlineStack>
+            {["running", "queued"].includes(normalizeStatus(job.status)) ? <ProgressBar progress={v} size="small" /> : null}
           </BlockStack>
         </IndexTable.Cell>
 
@@ -861,11 +863,9 @@ export default function GenerationHistory() {
                 resourceName={{ singular: "job", plural: "jobs" }}
                 itemCount={rows.length}
                 headings={[
-                  { title: isTurkish ? "Oluşturulma" : "Created" },
-                  { title: isTurkish ? "İş türü" : L("Type") },
-                  { title: isTurkish ? "Aşama" : L("Phase") },
-                  { title: isTurkish ? "Durum" : L("Status") },
-                  { title: isTurkish ? "İlerleme" : "Progress" },
+                  { title: isTurkish ? "İşlem" : "Generation" },
+                  { title: L("Status") },
+                  { title: isTurkish ? "Sonuç" : "Result" },
                   { title: "" },
                 ]}
                 selectable={false}

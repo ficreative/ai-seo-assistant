@@ -1,7 +1,7 @@
 import { useUiText } from "../ui-text.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFetcher, useLoaderData, useLocation, useNavigate, useRevalidator, useSearchParams } from "react-router";
-import { Badge, Banner, BlockStack, Box, Button, Card, Checkbox, Divider, InlineGrid, InlineStack, Modal, Page, ProgressBar, Select, Text, TextField, Tooltip } from "@shopify/polaris";
+import { ActionList, Badge, Banner, BlockStack, Box, Button, Card, Checkbox, Divider, InlineGrid, InlineStack, Modal, Page, Popover, ProgressBar, Select, Text, TextField, Tooltip } from "@shopify/polaris";
 import { authenticate } from "../shopify.server.js";
 import { auditCatalog } from "../seo-audit.js";
 import { getCatalogAudit } from "../catalog-audit.server.js";
@@ -217,6 +217,7 @@ export default function SeoAuditPage() {
     fetcher.submit({ intent, productIds: JSON.stringify(targetRows.map((row) => row.id)) }, { method: "post" });
   };
   const toggle = (id) => setSelected((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); setSelectionScope(next.size ? "manual" : "none"); return next; });
+  const [selectMenuOpen, setSelectMenuOpen] = useState(false);
   const selectIssues = () => { setSelected(new Set(filteredRows.filter((row) => row.issues.length).map((row) => row.id))); setSelectionScope("filtered"); };
   const selectFirstTen = () => { setSelected(new Set(filteredRows.slice(0, 10).map((row) => row.id))); setSelectionScope("first10"); };
   const selectAll = () => { setSelected(new Set(filteredRows.map((row) => row.id))); setSelectionScope("filtered"); };
@@ -249,7 +250,7 @@ export default function SeoAuditPage() {
   };
 
   return (
-      <Page fullWidth title={isTurkish ? "SEO Denetimi" : "SEO Audit"} subtitle={isTurkish ? "Arama ve erişilebilirlik etkisi en yüksek katalog sorunlarını bulun." : "Find the catalog issues with the biggest search and accessibility impact."} primaryAction={{ content: isTurkish ? "SEO araçlarını aç" : L("Open SEO tools"), url: "/app/seo-tools" }}>
+      <Page fullWidth title={isTurkish ? "SEO Denetimi" : "SEO Audit"} subtitle={isTurkish ? "Neyin düzeltilmesi gerektiğini görün: her ürünün skoru ve sorunları. Seçtiklerinizi buradan iyileştirebilirsiniz." : "See what needs fixing: every product's score and issues. Improve the ones you select right here."} secondaryActions={[{ content: isTurkish ? "Tüm içeriği SEO Araçları'nda düzenle" : "Edit all content in SEO Tools", url: `/app/seo-tools${location.search || ""}` }]}>
       <BlockStack gap="400">
         {fetcher.data?.ok === false ? (
           <Banner
@@ -312,10 +313,24 @@ export default function SeoAuditPage() {
               </InlineStack>
               </BlockStack>
               <InlineStack gap="200" wrap>
-                <Button onClick={selectIssues}>{isTurkish ? "Filtrelenen sorunları seç" : "Select filtered issues"}</Button>
-                <Button onClick={selectAll}>{isTurkish ? "Tüm ürünleri seç" : "Select all products"}</Button>
-                <Button onClick={selectCurrentPage}>{isTurkish ? "Bu sayfayı seç" : "Select this page"}</Button>
-                <Button onClick={selectFirstTen}>{isTurkish ? "İlk 10'u seç" : "Select first 10"}</Button>
+                {/* One selection menu instead of six buttons. */}
+                <Popover
+                  active={selectMenuOpen}
+                  onClose={() => setSelectMenuOpen(false)}
+                  activator={<Button disclosure onClick={() => setSelectMenuOpen((open) => !open)}>{isTurkish ? "Seç" : "Select"}</Button>}
+                >
+                  <ActionList
+                    onActionAnyItem={() => setSelectMenuOpen(false)}
+                    items={[
+                      { content: isTurkish ? "Sorunlu ürünler (filtreye göre)" : "Products with issues (filtered)", onAction: selectIssues },
+                      { content: isTurkish ? "Meta etiketi eksik olanlar" : "Missing meta tags", onAction: selectMissingMetadata },
+                      { content: isTurkish ? "Skoru 70'in altında olanlar" : "Score below 70", onAction: selectLowScores },
+                      { content: isTurkish ? "Bu sayfa" : "This page", onAction: selectCurrentPage },
+                      { content: isTurkish ? "İlk 10 ürün" : "First 10 products", onAction: selectFirstTen },
+                      { content: isTurkish ? "Tüm ürünler" : "All products", onAction: selectAll },
+                    ]}
+                  />
+                </Popover>
                 {selectedRows.length ? <Button variant="plain" onClick={() => { setSelected(new Set()); setSelectionScope("none"); }}>{isTurkish ? "Seçimi temizle" : "Clear selection"}</Button> : null}
                 <Tooltip content={billing.isPro ? L("Generate ALT text only for selected products with missing image ALT text.") : L("Each image uses one of your monthly Free plan generations.")}>
                   <span>
@@ -395,10 +410,6 @@ export default function SeoAuditPage() {
                   <Button variant="plain" size="slim" onClick={() => { setProductQuery(""); setIssueFilter("all"); setSeverityFilter("all"); setGradeFilter("all"); }}>{isTurkish ? "Tümünü temizle" : "Clear all"}</Button>
                 </InlineStack>
               ) : null}
-              <InlineStack gap="200" wrap>
-                <Button onClick={selectMissingMetadata}>{isTurkish ? "Eksik metadata seç" : "Select missing metadata"}</Button>
-                <Button onClick={selectLowScores}>{isTurkish ? "70 altı skorları seç" : "Select scores under 70"}</Button>
-              </InlineStack>
               <InlineStack align="space-between" blockAlign="center" gap="200" wrap>
                 <Text as="p" tone="subdued">{isTurkish ? `${rows.length} ürünün ${filteredRows.length} tanesi gösteriliyor` : `Showing ${filteredRows.length} of ${rows.length} products`}</Text>
                 <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? "Kısayol: / ara · Esc filtreleri temizle" : "Shortcut: / to search · Esc to clear filters"}</Text>

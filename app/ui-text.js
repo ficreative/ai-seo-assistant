@@ -62,6 +62,8 @@ export const TR = {
   "{n} succeeded": "{n} başarılı",
   "Duration:": "Süre:",
   "Jobs": "İşlemler",
+  "Ready for review": "Onay bekliyor",
+  "{n} selected · {changes} will change": "{n} seçili · {changes} değişiklik yayınlanacak",
   "Please check logs and try again.": "Lütfen biraz sonra tekrar deneyin.",
   "Loading…": "Yükleniyor…",
   "Summary": "Özet",

@@ -2414,7 +2414,12 @@ const bulkGenerateBlog = useCallback(() => {
   const activeBlogFilterCount = blogNamesSelected.length + (blogSeoStatus ? 1 : 0) + (blogQueryValue ? 1 : 0);
 
   return (
-    <Page title={t("seoToolsTitle")} fullWidth>
+    <Page
+      title={t("seoToolsTitle")}
+      subtitle={isTurkish ? "Ürün, görsel ve blog SEO'sunu üretin, düzenleyin ve yayınlayın." : "Generate, edit and publish SEO for products, images and blog posts."}
+      secondaryActions={[{ content: isTurkish ? "Önce sorunları gör (SEO Denetimi)" : "See issues first (SEO Audit)", url: `/app/seo-audit${location.search || ""}` }]}
+      fullWidth
+    >
       <BlockStack gap="400">
         {startedJobId ? (
           <Banner tone={startedJobDone ? (startedJobFailed > 0 ? "warning" : "success") : "info"} title={startedJobDone ? "Generation complete" : "Generation started"}>

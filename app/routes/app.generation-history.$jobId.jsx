@@ -2359,6 +2359,22 @@ export default function GenerationDetails() {
             {L("Back to Generation History")}
           </Button>
         </InlineStack>
+
+        {/* Always-visible publish bar: the main action stays reachable on long result lists. */}
+        {selectedIds.length > 0 && applySummary.changes > 0 && phase !== "publishing" ? (
+          <div style={{ position: "sticky", bottom: 12, zIndex: 4 }}>
+            <Box padding="300" background="bg-surface" borderRadius="300" shadow="400">
+              <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
+                <Text as="p" variant="bodyMd">
+                  {L("{n} selected · {changes} will change", { n: selectedIds.length, changes: applySummary.changes })}
+                </Text>
+                <Button variant="primary" onClick={() => setShowApplyConfirm(true)} loading={actionFetcher.state !== "idle"} disabled={actionFetcher.state !== "idle"}>
+                  {L("Apply {n} change(s)", { n: applySummary.changes })}
+                </Button>
+              </InlineStack>
+            </Box>
+          </div>
+        ) : null}
         </BlockStack>
       </Page>
     </Frame>

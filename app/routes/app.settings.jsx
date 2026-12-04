@@ -37,6 +37,7 @@ import {
 
 const SETTINGS_NAMESPACE = "ai_seo_assistant";
 const SETTINGS_KEY = "settings";
+const SAVE_BAR_ID = "settings-save-bar";
 
 /** ----------------------- server helpers ----------------------- **/
 async function getSettingsFromMetafield(admin) {
@@ -155,7 +156,7 @@ export const action = async ({ request }) => {
     return { ok: false, error: "Failed to save settings", details: result.errors || [] };
   }
 
-  return { ok: true };
+  return { ok: true, intent };
 };
 
 export default function Settings() {
@@ -192,8 +193,6 @@ export default function Settings() {
 
   const [form, setForm] = useState(defaults);
   const [savedForm, setSavedForm] = useState(defaults);
-  const [saved, setSaved] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
   const isDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(savedForm), [form, savedForm]);
   const changedFields = useMemo(() => Object.keys(form).filter((key) => String(form[key] ?? "") !== String(savedForm[key] ?? "")), [form, savedForm]);
   const validationErrors = useMemo(() => {
@@ -225,17 +224,22 @@ export default function Settings() {
   }, [isDirty]);
 
   useEffect(() => {
-    if (fetcher?.data?.ok) {
+    if (fetcher?.data?.ok && fetcher?.data?.intent !== "save_automation") {
       setSavedForm(form);
-      setSaved(true);
-      window.setTimeout(() => setSaved(false), 2500);
+      try { window.shopify?.toast?.show(isTurkish ? "Ayarlar kaydedildi" : "Settings saved"); } catch { /* informational */ }
     }
   }, [fetcher?.data]);
 
-  const set = (key) => (value) => {
-    setSaved(false);
-    setForm((p) => ({ ...p, [key]: value }));
-  };
+  useEffect(() => {
+    try {
+      if (isDirty) window.shopify?.saveBar?.show(SAVE_BAR_ID);
+      else window.shopify?.saveBar?.hide(SAVE_BAR_ID);
+    } catch { /* App Bridge unavailable outside the Shopify Admin */ }
+  }, [isDirty]);
+
+  const discardChanges = () => setForm(savedForm);
+
+  const set = (key) => (value) => setForm((p) => ({ ...p, [key]: value }));
 
   const submitSave = () => {
     const fd = new FormData();
@@ -244,55 +248,39 @@ export default function Settings() {
     fetcher.submit(fd, { method: "post" });
   };
 
-  const onSave = () => {
-    if (isDirty && !hasValidationErrors) setPreviewOpen(true);
-  };
-  const resetDefaults = () => {
-    setForm({ ...defaults });
-    setSaved(false);
-  };
+  const resetDefaults = () => setForm({ ...defaults });
 
   return (
-    <Page title={t("settings")} fullWidth>
+    <Page title={t("settings")}>
+      {/* Shopify's contextual save bar: appears on any change and blocks leaving with unsaved edits. */}
+      <ui-save-bar id={SAVE_BAR_ID}>
+        <button variant="primary" onClick={() => { if (!hasValidationErrors) submitSave(); }} disabled={hasValidationErrors || fetcher.state !== "idle" ? true : undefined}>{isTurkish ? "Kaydet" : "Save"}</button>
+        <button onClick={discardChanges}>{isTurkish ? "Vazgeç" : "Discard"}</button>
+      </ui-save-bar>
+      <BlockStack gap="400">
+        {fetcher?.data?.ok === false && fetcher?.data?.intent !== "save_automation" ? (
+          <Banner tone="critical" title={isTurkish ? "Kaydetme başarısız" : "Save failed"}>
+            {fetcher?.data?.error || L("Unknown error")}
+          </Banner>
+        ) : null}
+        {hasValidationErrors ? (
+          <Banner tone="critical" title={isTurkish ? "Ayarları kontrol edin" : "Check your settings"}>
+            <Text as="p" variant="bodySm">{isTurkish ? "Kaydetmeden önce hatalı alanları düzeltin." : "Fix the highlighted fields before saving."}</Text>
+          </Banner>
+        ) : null}
       <Layout>
-        <Layout.Section>
-          <Box paddingBlockEnd="400">
-            <AutomationCard automation={automation} isPro={isPro} isTurkish={isTurkish} />
-          </Box>
+        <Layout.AnnotatedSection
+          title={isTurkish ? "Otomatik mod" : "Automatic mode"}
+          description={isTurkish ? "Yeni ve güncellenen ürünlerin eksik SEO alanlarını arka planda doldurur." : "Fills missing SEO fields on new and updated products in the background."}
+        >
+          <AutomationCard automation={automation} isPro={isPro} isTurkish={isTurkish} />
+        </Layout.AnnotatedSection>
+        <Layout.AnnotatedSection
+          title={isTurkish ? "Üretim varsayılanları" : "Generation defaults"}
+          description={isTurkish ? "Yapay zekânın hangi dilde ve tonda yazacağını seçin." : "Choose the language and tone the AI writes in."}
+        >
           <Card>
-            <BlockStack gap="400">
-              {saved && (
-                  <Banner tone="success" title={isTurkish ? "Kaydedildi" : "Saved"}>
-                  {isTurkish ? "Ayarlar başarıyla kaydedildi." : "Settings saved successfully."}
-                  </Banner>
-                )}
-
-              {isDirty ? <Banner tone="warning" title={isTurkish ? "Kaydedilmemiş değişiklikler" : "Unsaved changes"}>{isTurkish ? "Bu sayfadan ayrılmadan veya kaydetmeden önce değişiklikleri inceleyin." : "Review the changes before leaving this page or saving."}</Banner> : null}
-
-              {fetcher?.data?.ok === false && (
-                <Banner tone="critical" title={isTurkish ? "Kaydetme başarısız" : "Save failed"}>
-                  {fetcher?.data?.error || (isTurkish ? "Bilinmeyen hata" : L("Unknown error"))}
-                </Banner>
-              )}
-
-              {hasValidationErrors ? (
-                <Banner tone="critical" title={isTurkish ? "Ayarları kontrol edin" : "Check your settings"}>
-                  <Text as="p" variant="bodySm">{isTurkish ? "Kaydetmeden önce hatalı alanları düzeltin." : "Fix the highlighted fields before saving."}</Text>
-                </Banner>
-              ) : null}
-
-              <BlockStack gap="200">
-                <Text as="h2" variant="headingMd">{isTurkish ? "Ayar bölümleri" : "Settings sections"}</Text>
-                <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? "Bir bölüme hızlıca gidin." : "Jump to a section."}</Text>
-                <InlineStack gap="200" wrap>
-                  <Button variant="plain" url="#generation-defaults">{isTurkish ? "Üretim varsayılanları" : "Generation defaults"}</Button>
-                  <Button variant="plain" url="#brand-voice">{isTurkish ? "Marka dili ve kurallar" : "Brand voice & rules"}</Button>
-                  <Button variant="plain" url="#templates">{isTurkish ? "Şablonlar" : "Templates"}</Button>
-                </InlineStack>
-              </BlockStack>
-
-              <FormLayout>
-                <Text id="generation-defaults" as="h2" variant="headingMd">{isTurkish ? "Üretim varsayılanları" : "Generation defaults"}</Text>
+            <FormLayout>
                 <Select
                   label={isTurkish ? "AI çıktı dili" : "AI output language"}
                   options={[
@@ -337,11 +325,15 @@ export default function Settings() {
                   onChange={set("maxLength")}
                 />
 
-                {/* API mode is an internal tuning option; merchants never need to change it. */}
-
-                <Divider />
-                <Text id="brand-voice" as="h2" variant="headingMd">{isTurkish ? "Marka dili ve kurallar" : "Brand voice & rules"}</Text>
-
+            </FormLayout>
+          </Card>
+        </Layout.AnnotatedSection>
+        <Layout.AnnotatedSection
+          title={isTurkish ? "Marka dili ve kurallar" : "Brand voice & rules"}
+          description={isTurkish ? "Marka adınız, üslubunuz ve kullanılması ya da kaçınılması gereken kelimeler." : "Your brand name, voice and the words to use or avoid."}
+        >
+          <Card>
+            <FormLayout>
                 <TextField
                   label={isTurkish ? "Marka adı" : L("Brand name")}
                   value={form.brandName}
@@ -383,6 +375,15 @@ export default function Settings() {
                   helpText={isTurkish ? "Başlıkta veya açıklamada görünmemesi gereken kelimeler." : "Words that should not appear in title/description."}
                 />
 
+            </FormLayout>
+          </Card>
+        </Layout.AnnotatedSection>
+        <Layout.AnnotatedSection
+          title={isTurkish ? "Uzunluk ve yazım" : "Length & formatting"}
+          description={isTurkish ? "Başlık ve açıklama uzunlukları, büyük harf kullanımı ve emojiler." : "Title and description lengths, capitalization and emojis."}
+        >
+          <Card>
+            <FormLayout>
                 <Checkbox
                   label={isTurkish ? "Emojilere izin ver" : "Allow emojis"}
                   checked={Boolean(form.allowEmojis)}
@@ -420,9 +421,15 @@ export default function Settings() {
                   />
                 </FormLayout.Group>
 
-                <Divider />
-                <Text id="templates" as="h2" variant="headingMd">{isTurkish ? "Şablonlar (isteğe bağlı)" : "Templates (optional)"}</Text>
-
+            </FormLayout>
+          </Card>
+        </Layout.AnnotatedSection>
+        <Layout.AnnotatedSection
+          title={isTurkish ? "Şablonlar" : "Templates"}
+          description={isTurkish ? "İsteğe bağlı: her başlık ve açıklamanın izleyeceği kalıp." : "Optional: a pattern every title and description follows."}
+        >
+          <Card>
+            <FormLayout>
                 <TextField
                   label={isTurkish ? "Başlık şablonu" : "Title template"}
                   value={form.titleTemplate}
@@ -442,36 +449,19 @@ export default function Settings() {
                   error={validationErrors.descriptionTemplate}
                 />
 
-                <InlineStack align="space-between" gap="200" wrap>
-                  <InlineStack gap="200" wrap>
-                    <Button variant="primary" onClick={onSave} loading={fetcher.state !== "idle"} disabled={!isDirty || hasValidationErrors}>{t("save")} {isTurkish ? "ayarları" : "settings"}</Button>
-                    <Button onClick={resetDefaults} disabled={!isDirty}>{isTurkish ? "Varsayılana dön" : "Reset to defaults"}</Button>
-                  </InlineStack>
-                  {isDirty ? <Text as="span" variant="bodySm" tone="warning">{isTurkish ? `${changedFields.length} alan değişti` : `${changedFields.length} fields changed`}</Text> : null}
-                </InlineStack>
-              </FormLayout>
-
-              <Text as="p" variant="bodySm" tone="subdued">
-                {isTurkish ? "Bu ayarlar mağaza bazında saklanır ve tüm cihazlarda uygulanır." : "These settings are stored per-shop and apply across devices."}
-              </Text>
-            </BlockStack>
+            </FormLayout>
           </Card>
+        </Layout.AnnotatedSection>
+        <Layout.Section>
+          <InlineStack align="space-between" blockAlign="center" gap="200">
+            <Text as="p" variant="bodySm" tone="subdued">
+              {isTurkish ? "Bu ayarlar mağaza bazında saklanır ve tüm cihazlarda uygulanır." : "These settings are stored per-shop and apply across devices."}
+            </Text>
+            <Button variant="plain" onClick={resetDefaults}>{isTurkish ? "Varsayılana dön" : "Reset to defaults"}</Button>
+          </InlineStack>
         </Layout.Section>
       </Layout>
-      <Modal
-        open={previewOpen}
-        onClose={() => setPreviewOpen(false)}
-        title={isTurkish ? "Ayar değişikliklerini incele" : "Review settings changes"}
-        primaryAction={{ content: isTurkish ? "Değişiklikleri kaydet" : "Save changes", onAction: () => { setPreviewOpen(false); submitSave(); }, loading: fetcher.state !== "idle" }}
-        secondaryActions={[{ content: isTurkish ? "İptal" : L("Cancel"), onAction: () => setPreviewOpen(false) }]}
-      >
-        <Modal.Section>
-          <BlockStack gap="300">
-            <Text as="p">{isTurkish ? `${changedFields.length} ayar değişecek.` : `${changedFields.length} setting${changedFields.length === 1 ? "" : "s"} will change.`}</Text>
-            {changedFields.map((key) => <Text key={key} as="p" variant="bodySm"><strong>{key}</strong>: {String(savedForm[key] ?? "—")} → {String(form[key] ?? "—")}</Text>)}
-          </BlockStack>
-        </Modal.Section>
-      </Modal>
+      </BlockStack>
     </Page>
   );
 }
