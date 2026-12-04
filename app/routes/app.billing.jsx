@@ -112,6 +112,18 @@ export const action = async ({ request }) => {
   }
 };
 
+// Plan cards fill their grid cell so the action buttons sit on the same line.
+function PlanCard({ background = "bg-surface", children, actions }) {
+  return (
+    <Box background={background} borderRadius="300" padding="400" shadow="100">
+      <div style={{ display: "flex", flexDirection: "column", height: "100%", gap: "var(--p-space-400)" }}>
+        {children}
+        <div style={{ marginTop: "auto" }}>{actions}</div>
+      </div>
+    </Box>
+  );
+}
+
 export default function Billing() {
   const L = useUiText();
   const { billing, locale, showDevTools } = useLoaderData();
@@ -213,7 +225,7 @@ export default function Billing() {
   );
 
   return (
-    <Page title={L("Billing")}>
+    <Page title={L("Plan")}>
       <BlockStack gap="400">
         {billingStatus === "success" ? <Banner tone="success" title={L("Billing updated")}>{L("Your plan status was refreshed after returning from Shopify.")}</Banner> : null}
         {billingStatus === "cancelled" ? <Banner tone="warning" title={L("Billing action cancelled")}>{L("No subscription changes were made.")}</Banner> : null}
@@ -262,55 +274,60 @@ export default function Billing() {
         ) : null}
 
         <InlineGrid columns={{ xs: 1, md: 2 }} gap="400">
-          <Card>
-            <BlockStack gap="400">
-              <InlineStack align="space-between" blockAlign="center">
-                <Text as="h2" variant="headingLg">{L("Free")}</Text>
-                {!proActive ? <Badge tone="success">{L("Current plan")}</Badge> : null}
-              </InlineStack>
-              <BlockStack gap="050">
-                <Text as="p" variant="heading2xl">$0</Text>
-                <Text as="p" tone="subdued">{L("For trying the app")}</Text>
+          <PlanCard
+            actions={
+              <BlockStack gap="200">
+                {!proActive
+                  ? <Button fullWidth size="large" disabled>{L("Current plan")}</Button>
+                  : <Button fullWidth size="large" onClick={() => openConfirmation("switch_free")} loading={isSubmitting && pendingIntent === "switch_free"}>{L("Switch to this plan")}</Button>}
+                {showDevTools ? (
+                  <fetcher.Form method="post">
+                    <input type="hidden" name="intent" value="reset_usage" />
+                    <Button tone="critical" variant="plain" submit disabled={isSubmitting}>Reset usage (dev)</Button>
+                  </fetcher.Form>
+                ) : null}
               </BlockStack>
-              <Divider />
-              {renderFeatures(freeFeatures)}
-              {!proActive
-                ? <Button fullWidth disabled>{L("Current plan")}</Button>
-                : <Button fullWidth onClick={() => openConfirmation("switch_free")} loading={isSubmitting && pendingIntent === "switch_free"}>{L("Switch to this plan")}</Button>}
-              {showDevTools ? (
-                <fetcher.Form method="post">
-                  <input type="hidden" name="intent" value="reset_usage" />
-                  <Button tone="critical" variant="plain" submit disabled={isSubmitting}>Reset usage (dev)</Button>
-                </fetcher.Form>
-              ) : null}
+            }
+          >
+            <InlineStack align="space-between" blockAlign="center">
+              <Text as="h2" variant="headingLg">{L("Free")}</Text>
+              {!proActive ? <Badge tone="success">{L("Current plan")}</Badge> : null}
+            </InlineStack>
+            <BlockStack gap="050">
+              <Text as="p" variant="heading2xl">$0</Text>
+              <Text as="p" tone="subdued">{L("For trying the app")}</Text>
             </BlockStack>
-          </Card>
+            <Divider />
+            {renderFeatures(freeFeatures)}
+          </PlanCard>
 
-          <Card background={proActive ? undefined : "bg-surface-secondary"}>
-            <BlockStack gap="400">
-              <InlineStack align="space-between" blockAlign="center">
-                <Text as="h2" variant="headingLg">{L("Pro")}</Text>
-                <Badge tone={proActive ? "success" : "info"}>{proActive ? L("Current plan") : L("Recommended")}</Badge>
-              </InlineStack>
-              <BlockStack gap="050">
-                <InlineStack gap="100" blockAlign="end">
-                  <Text as="p" variant="heading2xl">{monthlyPrice}</Text>
-                  <Text as="p" tone="subdued">{L("/ month")}</Text>
-                </InlineStack>
-                <Text as="p" tone="subdued">{L("or {price} / year (save {n}%)", { price: annualPrice, n: annualSavingsPercent })}</Text>
-              </BlockStack>
-              <Divider />
-              {renderFeatures(proFeatures)}
-              {proActive ? (
-                <Button fullWidth disabled>{L("Current plan")}</Button>
+          <PlanCard
+            background={proActive ? "bg-surface" : "bg-surface-secondary"}
+            actions={
+              proActive ? (
+                <Button fullWidth size="large" disabled>{L("Current plan")}</Button>
               ) : (
-                <BlockStack gap="200">
+                <BlockStack gap="200" inlineAlign="center">
                   <Button variant="primary" size="large" fullWidth onClick={() => openConfirmation("subscribe_monthly")} loading={isSubmitting}>{L("Switch to this plan")}</Button>
                   <Button variant="plain" onClick={() => openConfirmation("subscribe_annual")} disabled={isSubmitting}>{L("Choose yearly billing")}</Button>
                 </BlockStack>
-              )}
+              )
+            }
+          >
+            <InlineStack align="space-between" blockAlign="center">
+              <Text as="h2" variant="headingLg">{L("Pro")}</Text>
+              <Badge tone={proActive ? "success" : "info"}>{proActive ? L("Current plan") : L("Recommended")}</Badge>
+            </InlineStack>
+            <BlockStack gap="050">
+              <InlineStack gap="100" blockAlign="end">
+                <Text as="p" variant="heading2xl">{monthlyPrice}</Text>
+                <Text as="p" tone="subdued">{L("/ month")}</Text>
+              </InlineStack>
+              <Text as="p" tone="subdued">{L("or {price} / year (save {n}%)", { price: annualPrice, n: annualSavingsPercent })}</Text>
             </BlockStack>
-          </Card>
+            <Divider />
+            {renderFeatures(proFeatures)}
+          </PlanCard>
         </InlineGrid>
 
         <Text as="p" variant="bodySm" tone="subdued" alignment="center">
