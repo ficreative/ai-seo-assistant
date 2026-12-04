@@ -32,6 +32,8 @@ function jsonResponse(data, status = 200) {
  * https://admin.shopify.com/store/:store_handle/charges/:app_handle/pricing_plans
  * Docs: Shopify hosts plan selection page for managed pricing.
  */
+const DEFAULT_APP_HANDLE = "ai-seo-assistant";
+
 function getPlanSelectionUrl({ shop, appHandle }) {
   const storeHandle = String(shop || "").replace(".myshopify.com", "");
   return `https://admin.shopify.com/store/${storeHandle}/charges/${appHandle}/pricing_plans`;
@@ -68,53 +70,14 @@ export const action = async ({ request }) => {
   const form = await request.formData();
   const intent = String(form.get("intent") || "");
 
-  // Managed pricing için handle env'den geliyor (Shopify Partner Dashboard -> App handle)
-  const appHandle =
-    process.env.SHOPIFY_APP_HANDLE ||
-    process.env.SHOPIFY_APP_HANDLE?.trim() ||
-    "ai-seo-assistant"; // fallback (istersen kaldır)
+  // Managed Pricing: every plan change is confirmed on Shopify's hosted plan page.
+  // SHOPIFY_APP_HANDLE may override the handle; it was never set in production, which made the
+  // plan buttons fail with a 500, so the app's own handle is the default.
+  const appHandle = String(process.env.SHOPIFY_APP_HANDLE || "").trim() || DEFAULT_APP_HANDLE;
 
   try {
-    // ✅ Start Monthly / Start Annual -> aynı Shopify plan seçim sayfasına gider
-    if (intent === "subscribe_monthly" || intent === "subscribe_annual") {
-      if (!process.env.SHOPIFY_APP_HANDLE) {
-        return jsonResponse(
-          {
-            ok: false,
-            error:
-              "Missing SHOPIFY_APP_HANDLE env. Set it to your app handle (e.g. ai-seo-assistant).",
-          },
-          500
-        );
-      }
-
-      const redirectUrl = getPlanSelectionUrl({
-        shop: session.shop,
-        appHandle: process.env.SHOPIFY_APP_HANDLE,
-      });
-
-      return jsonResponse({ ok: true, redirectUrl });
-    }
-
-    // ✅ Cancel / Manage Plan: Managed pricing'te iptal/upgrade/downgrade Shopify sayfasından yapılır.
-    if (intent === "manage_plan") {
-      if (!process.env.SHOPIFY_APP_HANDLE) {
-        return jsonResponse(
-          {
-            ok: false,
-            error:
-              "Missing SHOPIFY_APP_HANDLE env. Set it to your app handle (e.g. ai-seo-assistant).",
-          },
-          500
-        );
-      }
-
-      const redirectUrl = getPlanSelectionUrl({
-        shop: session.shop,
-        appHandle: process.env.SHOPIFY_APP_HANDLE,
-      });
-
-      return jsonResponse({ ok: true, redirectUrl });
+    if (["subscribe_monthly", "subscribe_annual", "switch_free", "manage_plan"].includes(intent)) {
+      return jsonResponse({ ok: true, redirectUrl: getPlanSelectionUrl({ shop: session.shop, appHandle }) });
     }
 
     if (intent === "reset_usage") {
@@ -176,12 +139,8 @@ export default function Billing() {
     const redirectUrl = fetcher.data?.redirectUrl;
     if (!redirectUrl) return;
 
-    try {
-      if (window.top) window.top.location.href = redirectUrl;
-      else window.location.href = redirectUrl;
-    } catch (_e) {
-      window.location.href = redirectUrl;
-    }
+    // Embedded apps leave the iframe with window.open(url, "_top"); App Bridge allows this navigation.
+    window.open(redirectUrl, "_top");
   }, [fetcher.data]);
 
   const usageText = L("{used}/{limit} used · {remaining} remaining", { used: free.used, limit: free.limit, remaining: free.remaining });
@@ -238,8 +197,8 @@ export default function Billing() {
     if (billingStatus === "success") refreshBilling();
   }, [billingStatus]);
 
-  const confirmationCopy = pendingIntent === "manage_plan"
-    ? { title: L("Open Shopify billing"), body: L("You will leave the app and manage your subscription on Shopify's secure billing page."), action: L("Continue") }
+  const confirmationCopy = pendingIntent === "switch_free"
+    ? { title: L("Switch to the Free plan"), body: L("You will confirm the plan change on Shopify's secure plan page."), action: L("Continue to Shopify") }
     : { title: pendingIntent === "subscribe_annual" ? L("Start annual Pro plan") : L("Start monthly Pro plan"), body: L("You will review the selected plan and approve billing on Shopify's secure checkout page."), action: L("Continue to Shopify") };
 
   const renderFeatures = (items) => (
@@ -315,6 +274,9 @@ export default function Billing() {
               </BlockStack>
               <Divider />
               {renderFeatures(freeFeatures)}
+              {!proActive
+                ? <Button fullWidth disabled>{L("Current plan")}</Button>
+                : <Button fullWidth onClick={() => openConfirmation("switch_free")} loading={isSubmitting && pendingIntent === "switch_free"}>{L("Switch to this plan")}</Button>}
               {showDevTools ? (
                 <fetcher.Form method="post">
                   <input type="hidden" name="intent" value="reset_usage" />
@@ -340,10 +302,10 @@ export default function Billing() {
               <Divider />
               {renderFeatures(proFeatures)}
               {proActive ? (
-                <Button onClick={() => openConfirmation("manage_plan")} loading={isSubmitting}>{L("Manage plan")}</Button>
+                <Button fullWidth disabled>{L("Current plan")}</Button>
               ) : (
                 <BlockStack gap="200">
-                  <Button variant="primary" size="large" fullWidth onClick={() => openConfirmation("subscribe_monthly")} loading={isSubmitting}>{L("Upgrade to Pro")}</Button>
+                  <Button variant="primary" size="large" fullWidth onClick={() => openConfirmation("subscribe_monthly")} loading={isSubmitting}>{L("Switch to this plan")}</Button>
                   <Button variant="plain" onClick={() => openConfirmation("subscribe_annual")} disabled={isSubmitting}>{L("Choose yearly billing")}</Button>
                 </BlockStack>
               )}

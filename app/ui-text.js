@@ -303,6 +303,9 @@ export const TR = {
   "/ month": "/ ay",
   "or {price} / year (save {n}%)": "veya yıllık {price} (%{n} tasarruf)",
   "Choose yearly billing": "Yıllık ödemeyi seç",
+  "Switch to this plan": "Bu plana geç",
+  "Switch to the Free plan": "Ücretsiz plana geç",
+  "You will confirm the plan change on Shopify's secure plan page.": "Plan değişikliğini Shopify'ın güvenli plan sayfasında onaylayacaksınız.",
   "Charges are added to your Shopify bill. You can change or cancel your plan at any time from Shopify.": "Ücretler Shopify faturanıza eklenir. Planınızı istediğiniz zaman Shopify üzerinden değiştirebilir veya iptal edebilirsiniz.",
   // --- Dashboard and setup checklist
   "AI SEO Assistant": "AI SEO Assistant",
