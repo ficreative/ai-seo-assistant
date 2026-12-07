@@ -2,9 +2,9 @@ import { useUiText } from "../ui-text.js";
 import { ImageIcon } from "@shopify/polaris-icons";
 import { ScoreBadge } from "../components/score-badge.jsx";
 import { RelativeTime } from "../components/relative-time.jsx";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useFetcher, useLoaderData, useLocation, useNavigate, useRevalidator, useSearchParams } from "react-router";
-import { ActionList, Thumbnail, Badge, Banner, BlockStack, Box, Button, Card, Checkbox, Divider, InlineGrid, InlineStack, Modal, Page, Popover, ProgressBar, Select, Text, TextField, Tooltip } from "@shopify/polaris";
+import { ActionList, ChoiceList, Filters, Pagination, Thumbnail, Badge, Banner, BlockStack, Box, Button, Card, Checkbox, Divider, InlineGrid, InlineStack, Modal, Page, Popover, ProgressBar, Text, Tooltip } from "@shopify/polaris";
 import { authenticate } from "../shopify.server.js";
 import { auditCatalog } from "../seo-audit.js";
 import { getCatalogAudit } from "../catalog-audit.server.js";
@@ -227,7 +227,6 @@ export default function SeoAuditPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [showGenerateConfirm, setShowGenerateConfirm] = useState(false);
   const [expandedRows, setExpandedRows] = useState(() => new Set());
-  const searchInputRef = useRef(null);
   const selectedRows = useMemo(() => rows.filter((row) => selected.has(row.id)), [rows, selected]);
   const filteredRows = useMemo(() => rows.filter((row) => {
     const matchesQuery = !productQuery.trim() || row.title.toLowerCase().includes(productQuery.trim().toLowerCase());
@@ -261,7 +260,7 @@ export default function SeoAuditPage() {
     const onKeyDown = (event) => {
       if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
         event.preventDefault();
-        searchInputRef.current?.focus();
+        document.querySelector("#audit-filters input")?.focus();
       }
       if (event.key === "Escape" && (productQuery || issueFilter !== "all" || severityFilter !== "all" || gradeFilter !== "all")) {
         setProductQuery("");
@@ -316,6 +315,28 @@ export default function SeoAuditPage() {
     return `/app/seo-tools?${params.toString()}`;
   };
 
+  const issueChoices = [
+    { label: isTurkish ? "Tüm sorunlar" : "All issues", value: "all" },
+    { label: L("Meta title"), value: "meta_title" },
+    { label: L("Meta description"), value: "meta_description" },
+    { label: isTurkish ? "Tekrarlanan meta" : "Duplicate meta tags", value: "duplicate_metadata" },
+    { label: isTurkish ? "Eksik ALT" : "Missing ALT", value: "missing_alt" },
+  ];
+  const severityChoices = [
+    { label: isTurkish ? "Tüm öncelikler" : "All priorities", value: "all" },
+    { label: isTurkish ? "Kritik" : "Critical", value: "critical" },
+    { label: isTurkish ? "Uyarı" : "Warning", value: "warning" },
+  ];
+  const gradeChoices = [
+    { label: isTurkish ? "Tüm skorlar" : "All scores", value: "all" },
+    { label: isTurkish ? "Sağlıklı" : "Healthy", value: "good" },
+    { label: isTurkish ? "Dikkat gerekenler" : "Needs attention", value: "attention" },
+    { label: isTurkish ? "Kısmen eksik" : "Needs work", value: "needs_work" },
+    { label: isTurkish ? "Kritik" : "Critical", value: "critical" },
+  ];
+  const choiceLabel = (choices, value) => choices.find((choice) => choice.value === value)?.label || value;
+  const clearAllFilters = () => { setProductQuery(""); setIssueFilter("all"); setSeverityFilter("all"); setGradeFilter("all"); };
+
   return (
       <Page fullWidth title={isTurkish ? "SEO Denetimi" : "SEO Audit"} subtitle={isTurkish ? "Neyin düzeltilmesi gerektiğini görün: ürünlerin, koleksiyonların ve sayfaların skoru ve sorunları." : "See what needs fixing: scores and issues for products, collections and pages."} secondaryActions={[{ content: isTurkish ? "Tüm içeriği SEO Araçları'nda düzenle" : "Edit all content in SEO Tools", url: `/app/seo-tools${location.search || ""}` }]}>
       <BlockStack gap="400">
@@ -369,140 +390,113 @@ export default function SeoAuditPage() {
         </InlineGrid>
 
         <Card padding="0">
-          <Box padding="400">
-              <div style={{ position: "sticky", top: 0, zIndex: 2, background: "var(--p-color-bg-surface)", paddingBottom: 12 }}>
-              <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
-              <BlockStack gap="100">
+          <Box padding="400" paddingBlockEnd="200">
+            <InlineStack align="space-between" blockAlign="center" gap="300">
+              <BlockStack gap="050">
                 <Text as="h2" variant="headingMd">{isTurkish ? "Ürün sonuçları" : "Product results"}</Text>
-              <InlineStack gap="200" blockAlign="center" wrap>
-                <Text as="p" tone="subdued">{isTurkish ? `${selectedRows.length} seçili · ${missingAltCount} eksik ALT metni` : `${selectedRows.length} selected · ${missingAltCount} missing ALT texts`}</Text>
-                {selectionScope !== "none" && selectedRows.length ? <Badge tone="info">{selectionScope === "page" ? (isTurkish ? "Bu sayfa" : "This page") : selectionScope === "first10" ? (isTurkish ? "İlk 10" : "First 10") : selectionScope === "free-limit" ? (isTurkish ? "Free limite uyarlandı" : "Fit to Free limit") : (isTurkish ? "Filtrelenen sonuçlar" : "Filtered results")}</Badge> : null}
-              </InlineStack>
+                <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? `${rows.length} ürünün ${filteredRows.length} tanesi gösteriliyor` : `Showing ${filteredRows.length} of ${rows.length} products`}</Text>
               </BlockStack>
-              <InlineStack gap="200" wrap>
-                {/* One selection menu instead of six buttons. */}
-                <Popover
-                  active={selectMenuOpen}
-                  onClose={() => setSelectMenuOpen(false)}
-                  activator={<Button disclosure onClick={() => setSelectMenuOpen((open) => !open)}>{isTurkish ? "Seç" : "Select"}</Button>}
-                >
-                  <ActionList
-                    onActionAnyItem={() => setSelectMenuOpen(false)}
-                    items={[
-                      { content: isTurkish ? "Sorunlu ürünler (filtreye göre)" : "Products with issues (filtered)", onAction: selectIssues },
-                      { content: isTurkish ? "Meta etiketi eksik olanlar" : "Missing meta tags", onAction: selectMissingMetadata },
-                      { content: isTurkish ? "Skoru 70'in altında olanlar" : "Score below 70", onAction: selectLowScores },
-                      { content: isTurkish ? "Bu sayfa" : "This page", onAction: selectCurrentPage },
-                      { content: isTurkish ? "İlk 10 ürün" : "First 10 products", onAction: selectFirstTen },
-                      { content: isTurkish ? "Tüm ürünler" : "All products", onAction: selectAll },
-                    ]}
-                  />
-                </Popover>
-                {selectedRows.length ? <Button variant="plain" onClick={() => { setSelected(new Set()); setSelectionScope("none"); }}>{isTurkish ? "Seçimi temizle" : "Clear selection"}</Button> : null}
-                <Tooltip content={billing.isPro ? L("Generate ALT text only for selected products with missing image ALT text.") : L("Each image uses one of your monthly Free plan generations.")}>
-                  <span>
-                    <Button onClick={() => submit("generate_missing_alt")} disabled={!selectedAltRows.length || !missingAltCount || fetcher.state !== "idle"}>{isTurkish ? "Eksik ALT üret" : "Generate missing ALT"}</Button>
-                  </span>
-                </Tooltip>
-                <Tooltip content={L("Create SEO title and description drafts for the selected products.")}>
-                  <span>
-                    <Button
-                      variant="primary"
-                      onClick={() => setShowGenerateConfirm(true)}
-                      disabled={!selectedRows.length || exceedsFreeLimit || fetcher.state !== "idle"}
-                      loading={fetcher.state !== "idle"}
-                    >
-                      {isTurkish ? "Seçili SEO'yu iyileştir" : "Improve selected SEO"}
-                    </Button>
-                  </span>
-                </Tooltip>
-              </InlineStack>
-              <InlineStack gap="200" wrap>
-                <TextField
-                  inputRef={searchInputRef}
-                  label={isTurkish ? "Ürün ara" : "Search products"}
-                  labelHidden
-                  value={productQuery}
-                  onChange={setProductQuery}
-                  placeholder={isTurkish ? "Ürün adına göre ara" : "Search by product name"}
-                  clearButton
-                  onClearButtonClick={() => setProductQuery("")}
-                  autoComplete="off"
-                />
-                <Select
-                  label={isTurkish ? "Sorun türü" : "Issue type"}
-                  labelInline
-                  value={issueFilter}
-                  onChange={setIssueFilter}
-                  options={[
-                    { label: isTurkish ? "Tüm sorunlar" : "All issues", value: "all" },
-                    { label: L("Meta title"), value: "meta_title" },
-                    { label: L("Meta description"), value: "meta_description" },
-                    { label: isTurkish ? "Tekrarlanan metadata" : "Duplicate metadata", value: "duplicate_metadata" },
-                    { label: isTurkish ? "Eksik ALT" : "Missing ALT", value: "missing_alt" },
-                  ]}
-                />
-                <Select
-                  label={isTurkish ? "Öncelik" : L("Priority")}
-                  labelInline
-                  value={severityFilter}
-                  onChange={setSeverityFilter}
-                  options={[
-                    { label: isTurkish ? "Tüm öncelikler" : "All priorities", value: "all" },
-                    { label: isTurkish ? "Kritik" : "Critical", value: "critical" },
-                    { label: isTurkish ? "Uyarı" : "Warning", value: "warning" },
-                  ]}
-                />
-                <Select
-                  label={isTurkish ? "Skor durumu" : "Score status"}
-                  labelInline
-                  value={gradeFilter}
-                  onChange={setGradeFilter}
-                  options={[
-                    { label: isTurkish ? "Tüm skorlar" : "All scores", value: "all" },
-                    { label: isTurkish ? "Tamamlandı" : "Healthy", value: "good" },
-                    { label: isTurkish ? "Dikkat gerekenler" : "Needs attention", value: "attention" },
-                    { label: isTurkish ? "Kısmen eksik" : "Needs work", value: "needs_work" },
-                    { label: isTurkish ? "Tamamen eksik" : "Critical", value: "critical" },
-                  ]}
-                />
-              </InlineStack>
-              {(productQuery || issueFilter !== "all" || severityFilter !== "all" || gradeFilter !== "all") ? (
-                <InlineStack gap="200" blockAlign="center" wrap>
-                  <Text as="span" variant="bodySm" tone="subdued">{isTurkish ? "Aktif filtreler:" : "Active filters:"}</Text>
-                  {productQuery ? <Button size="slim" onClick={() => setProductQuery("")}>{`${isTurkish ? "Arama" : "Search"}: ${productQuery} ×`}</Button> : null}
-                  {issueFilter !== "all" ? <Button size="slim" onClick={() => setIssueFilter("all")}>{`${isTurkish ? "Sorun" : "Issue"}: ${issueFilter} ×`}</Button> : null}
-                  {severityFilter !== "all" ? <Button size="slim" onClick={() => setSeverityFilter("all")}>{`${isTurkish ? "Öncelik" : L("Priority")}: ${severityFilter} ×`}</Button> : null}
-                  {gradeFilter !== "all" ? <Button size="slim" onClick={() => setGradeFilter("all")}>{`${isTurkish ? "Skor" : "Score"}: ${gradeFilter} ×`}</Button> : null}
-                  <Button variant="plain" size="slim" onClick={() => { setProductQuery(""); setIssueFilter("all"); setSeverityFilter("all"); setGradeFilter("all"); }}>{isTurkish ? "Tümünü temizle" : "Clear all"}</Button>
-                </InlineStack>
-              ) : null}
-              <InlineStack align="space-between" blockAlign="center" gap="200" wrap>
-                <Text as="p" tone="subdued">{isTurkish ? `${rows.length} ürünün ${filteredRows.length} tanesi gösteriliyor` : `Showing ${filteredRows.length} of ${rows.length} products`}</Text>
-                <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? "Kısayol: / ara · Esc filtreleri temizle" : "Shortcut: / to search · Esc to clear filters"}</Text>
-              </InlineStack>
-              <Modal
-                open={showGenerateConfirm}
-                onClose={() => setShowGenerateConfirm(false)}
-                title={L("Review generation scope")}
-                primaryAction={{
-                  content: L("Generate for {n} products", { n: selectedRows.length }),
-                  onAction: () => { setShowGenerateConfirm(false); submit("generate_product_seo"); },
-                  loading: fetcher.state !== "idle",
-                }}
-                secondaryActions={[{ content: L("Cancel"), onAction: () => setShowGenerateConfirm(false) }]}
+              {/* One selection menu instead of six buttons. */}
+              <Popover
+                active={selectMenuOpen}
+                onClose={() => setSelectMenuOpen(false)}
+                activator={<Button disclosure onClick={() => setSelectMenuOpen((open) => !open)}>{isTurkish ? "Seç" : "Select"}</Button>}
               >
-                <Modal.Section>
-                  <BlockStack gap="200">
-                    <Text as="p">AI drafts will be created for {selectedRows.length} selected product{selectedRows.length === 1 ? "" : "s"}.</Text>
-                    <Text as="p" tone="subdued">{L("The generated content is reviewed in Generation History before it is applied to Shopify.")}</Text>
-                    {!billing.isPro ? <Text as="p" tone="warning">Free plan usage remaining after this action: {Math.max(0, freeRemaining - selectedRows.length)}.</Text> : null}
-                  </BlockStack>
-                </Modal.Section>
-              </Modal>
+                <ActionList
+                  onActionAnyItem={() => setSelectMenuOpen(false)}
+                  items={[
+                    { content: isTurkish ? "Sorunlu ürünler (filtreye göre)" : "Products with issues (filtered)", onAction: selectIssues },
+                    { content: isTurkish ? "Meta etiketi eksik olanlar" : "Missing meta tags", onAction: selectMissingMetadata },
+                    { content: isTurkish ? "Skoru 70'in altında olanlar" : "Score below 70", onAction: selectLowScores },
+                    { content: isTurkish ? "Bu sayfa" : "This page", onAction: selectCurrentPage },
+                    { content: isTurkish ? "İlk 10 ürün" : "First 10 products", onAction: selectFirstTen },
+                    { content: isTurkish ? "Tüm ürünler" : "All products", onAction: selectAll },
+                  ]}
+                />
+              </Popover>
             </InlineStack>
-            </div>
           </Box>
+          {/* Shopify-style filter bar: search and filter pills on one line. */}
+          <div id="audit-filters">
+            <Filters
+              queryValue={productQuery}
+              queryPlaceholder={isTurkish ? "Ürün adına göre ara  ( / )" : "Search by product name  ( / )"}
+              onQueryChange={setProductQuery}
+              onQueryClear={() => setProductQuery("")}
+              onClearAll={clearAllFilters}
+              filters={[
+                {
+                  key: "issue",
+                  label: isTurkish ? "Sorun türü" : "Issue type",
+                  shortcut: true,
+                  filter: <ChoiceList title={isTurkish ? "Sorun türü" : "Issue type"} titleHidden choices={issueChoices} selected={[issueFilter]} onChange={(value) => setIssueFilter(value[0] || "all")} />,
+                },
+                {
+                  key: "severity",
+                  label: isTurkish ? "Öncelik" : L("Priority"),
+                  shortcut: true,
+                  filter: <ChoiceList title={isTurkish ? "Öncelik" : L("Priority")} titleHidden choices={severityChoices} selected={[severityFilter]} onChange={(value) => setSeverityFilter(value[0] || "all")} />,
+                },
+                {
+                  key: "grade",
+                  label: isTurkish ? "Skor durumu" : "Score status",
+                  shortcut: true,
+                  filter: <ChoiceList title={isTurkish ? "Skor durumu" : "Score status"} titleHidden choices={gradeChoices} selected={[gradeFilter]} onChange={(value) => setGradeFilter(value[0] || "all")} />,
+                },
+              ]}
+              appliedFilters={[
+                ...(issueFilter !== "all" ? [{ key: "issue", label: `${isTurkish ? "Sorun" : "Issue"}: ${choiceLabel(issueChoices, issueFilter)}`, onRemove: () => setIssueFilter("all") }] : []),
+                ...(severityFilter !== "all" ? [{ key: "severity", label: `${isTurkish ? "Öncelik" : L("Priority")}: ${choiceLabel(severityChoices, severityFilter)}`, onRemove: () => setSeverityFilter("all") }] : []),
+                ...(gradeFilter !== "all" ? [{ key: "grade", label: `${isTurkish ? "Skor" : "Score"}: ${choiceLabel(gradeChoices, gradeFilter)}`, onRemove: () => setGradeFilter("all") }] : []),
+              ]}
+            />
+          </div>
+          {/* Bulk action bar: appears once something is selected, stays visible while scrolling. */}
+          {selectedRows.length ? (
+            <div style={{ position: "sticky", top: 0, zIndex: 3 }}>
+              <Box background="bg-surface-secondary" paddingBlock="300" paddingInline="400" borderBlockStartWidth="025" borderColor="border">
+                <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
+                  <InlineStack gap="200" blockAlign="center" wrap>
+                    <Text as="span" fontWeight="semibold">{isTurkish ? `${selectedRows.length} ürün seçili` : `${selectedRows.length} selected`}</Text>
+                    {missingAltCount ? <Text as="span" tone="subdued">{isTurkish ? `· ${missingAltCount} eksik ALT metni` : `· ${missingAltCount} missing ALT texts`}</Text> : null}
+                    {selectionScope !== "none" && selectionScope !== "manual" ? <Badge tone="info">{selectionScope === "page" ? (isTurkish ? "Bu sayfa" : "This page") : selectionScope === "first10" ? (isTurkish ? "İlk 10" : "First 10") : selectionScope === "free-limit" ? (isTurkish ? "Free limite uyarlandı" : "Fit to Free limit") : (isTurkish ? "Filtrelenen sonuçlar" : "Filtered results")}</Badge> : null}
+                    <Button variant="plain" onClick={() => { setSelected(new Set()); setSelectionScope("none"); }}>{isTurkish ? "Seçimi temizle" : "Clear selection"}</Button>
+                  </InlineStack>
+                  <InlineStack gap="200" wrap>
+                    {missingAltCount ? (
+                      <Tooltip content={billing.isPro ? L("Generate ALT text only for selected products with missing image ALT text.") : L("Each image uses one of your monthly Free plan generations.")}>
+                        <Button onClick={() => submit("generate_missing_alt")} disabled={fetcher.state !== "idle"}>{isTurkish ? "Eksik ALT üret" : "Generate missing ALT"}</Button>
+                      </Tooltip>
+                    ) : null}
+                    <Tooltip content={L("Create SEO title and description drafts for the selected products.")}>
+                      <Button variant="primary" onClick={() => setShowGenerateConfirm(true)} disabled={exceedsFreeLimit || fetcher.state !== "idle"} loading={fetcher.state !== "idle"}>
+                        {isTurkish ? "Seçili SEO'yu iyileştir" : "Improve selected SEO"}
+                      </Button>
+                    </Tooltip>
+                  </InlineStack>
+                </InlineStack>
+              </Box>
+            </div>
+          ) : null}
+          <Modal
+            open={showGenerateConfirm}
+            onClose={() => setShowGenerateConfirm(false)}
+            title={L("Review generation scope")}
+            primaryAction={{
+              content: L("Generate for {n} products", { n: selectedRows.length }),
+              onAction: () => { setShowGenerateConfirm(false); submit("generate_product_seo"); },
+              loading: fetcher.state !== "idle",
+            }}
+            secondaryActions={[{ content: L("Cancel"), onAction: () => setShowGenerateConfirm(false) }]}
+          >
+            <Modal.Section>
+              <BlockStack gap="200">
+                <Text as="p">{isTurkish ? `${selectedRows.length} seçili ürün için yapay zekâ taslakları oluşturulacak.` : `AI drafts will be created for ${selectedRows.length} selected product${selectedRows.length === 1 ? "" : "s"}.`}</Text>
+                <Text as="p" tone="subdued">{L("The generated content is reviewed in Generation History before it is applied to Shopify.")}</Text>
+                {!billing.isPro ? <Text as="p" tone="caution">{isTurkish ? `Bu işlemden sonra kalan ücretsiz üretim hakkı: ${Math.max(0, freeRemaining - selectedRows.length)}.` : `Free plan usage remaining after this action: ${Math.max(0, freeRemaining - selectedRows.length)}.`}</Text> : null}
+              </BlockStack>
+            </Modal.Section>
+          </Modal>
           <Divider />
           {filteredRows.length ? paginatedRows.map((row) => (
             <Box key={row.id} padding="400" borderBlockEndWidth="025" borderColor="border">
@@ -547,39 +541,15 @@ export default function SeoAuditPage() {
           />}
           {filteredRows.length > pageSize ? (
             <Box padding="400">
-              <InlineStack align="center" gap="100" wrap>
-                <Button
-                  disabled={currentPage === 1}
-                  onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
-                  accessibilityLabel={isTurkish ? "Önceki sayfa" : "Previous page"}
-                >
-                  {isTurkish ? "Önceki" : "Previous"}
-                </Button>
-                {Array.from({ length: pageCount }, (_, index) => index + 1).map((page) => (
-                  <Button
-                    key={page}
-                    variant={page === currentPage ? "primary" : "secondary"}
-                    onClick={() => setCurrentPage(page)}
-                    accessibilityLabel={`${isTurkish ? "Sayfa" : "Page"} ${page}`}
-                  >
-                    {page}
-                  </Button>
-                ))}
-                <Button
-                  disabled={currentPage === pageCount}
-                  onClick={() => setCurrentPage((page) => Math.min(pageCount, page + 1))}
-                  accessibilityLabel={isTurkish ? "Sonraki sayfa" : "Next page"}
-                >
-                  {isTurkish ? "Sonraki" : "Next"}
-                </Button>
+              <InlineStack align="center" blockAlign="center" gap="300">
+                <Pagination
+                  hasPrevious={currentPage > 1}
+                  onPrevious={() => setCurrentPage((page) => Math.max(1, page - 1))}
+                  hasNext={currentPage < pageCount}
+                  onNext={() => setCurrentPage((page) => Math.min(pageCount, page + 1))}
+                  label={isTurkish ? `Sayfa ${currentPage} / ${pageCount}` : `Page ${currentPage} of ${pageCount}`}
+                />
               </InlineStack>
-              <Box paddingBlockStart="200">
-                <Text as="p" tone="subdued" alignment="center">
-                  {isTurkish
-                    ? `Sayfa ${currentPage} / ${pageCount} · ${filteredRows.length} ürün`
-                    : `Page ${currentPage} of ${pageCount} · ${filteredRows.length} products`}
-                </Text>
-              </Box>
             </Box>
           ) : null}
         </Card>
