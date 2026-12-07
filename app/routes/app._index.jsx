@@ -97,6 +97,15 @@ export const loader = async ({ request }) => {
     });
   }
   const notifications = await prisma.appNotification.findMany({ where: { shop: session.shop }, orderBy: { createdAt: "desc" }, take: 8 });
+  // Generated suggestions that nobody has reviewed and published yet.
+  const pendingWhere = { shop: session.shop, status: "success", phase: "generated", okCount: { gt: 0 } };
+  const [pendingAgg, pendingLatest] = await Promise.all([
+    prisma.seoJob.aggregate({ where: pendingWhere, _count: true, _sum: { okCount: true } }),
+    prisma.seoJob.findFirst({ where: pendingWhere, orderBy: { createdAt: "desc" }, select: { id: true } }),
+  ]);
+  const pendingReview = pendingAgg._count
+    ? { jobs: pendingAgg._count, items: Number(pendingAgg._sum.okCount || 0), latestId: pendingLatest?.id || null }
+    : null;
 
   const [billingContext, automationRow, automationStats] = await Promise.all([
     getBillingContext({ shop: session.shop, admin }),
@@ -140,6 +149,7 @@ export const loader = async ({ request }) => {
     contentHealth,
     notifications,
     recentJobs,
+    pendingReview,
     dashboardCards: { ...DEFAULT_DASHBOARD_CARDS, ...(savedSettings.dashboardCards || {}) },
   };
 };
@@ -227,7 +237,7 @@ export const action = async ({ request }) => {
 
 export default function AppIndex() {
   const L = useUiText();
-  const { audit, scannedAt, recentJobs, locale, range, snapshots, contentHealth = [], notifications, quickWin, setup, automation } = useLoaderData();
+  const { audit, scannedAt, recentJobs, locale, range, snapshots, contentHealth = [], notifications, quickWin, setup, automation, pendingReview } = useLoaderData();
   const notificationFetcher = useFetcher();
   const setupFetcher = useFetcher();
   const location = useLocation();
@@ -294,6 +304,19 @@ export default function AppIndex() {
               </BlockStack>
             </BlockStack>
           </Card>
+        ) : null}
+
+        {pendingReview ? (
+          <Banner
+            tone="warning"
+            title={L("{n} suggestion(s) are waiting for your approval", { n: pendingReview.items })}
+            action={{
+              content: pendingReview.jobs === 1 ? L("Review suggestions") : L("Review {n} jobs", { n: pendingReview.jobs }),
+              url: contextHref(pendingReview.jobs === 1 && pendingReview.latestId ? `/app/generation-history/${encodeURIComponent(pendingReview.latestId)}` : "/app/generation-history?status=success&phase=generated"),
+            }}
+          >
+            {L("Generated SEO changes reach your store only after you review and publish them.")}
+          </Banner>
         ) : null}
 
         {failedJobs ? <Banner tone="warning" title={L("{n} generation(s) need attention", { n: failedJobs })} action={{ content: L("Review history"), url: contextHref("/app/generation-history?status=failed") }}>{L("Some recent SEO generations failed and can be retried from Generation History.")}</Banner> : null}

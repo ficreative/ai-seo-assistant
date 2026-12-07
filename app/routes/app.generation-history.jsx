@@ -736,15 +736,19 @@ export default function GenerationHistory() {
   // polling hooks active, but render the child outlet when a job is opened.
   if (isChildRoute) return outlet;
 
+  // Status tabs. "Awaiting approval" = generated but not published yet.
   const statusTabs = [
-    { id: "", content: isTurkish ? "Tümü" : L("All") },
-    { id: "running", content: isTurkish ? "Çalışıyor" : L("Running") },
-    { id: "queued", content: isTurkish ? "Kuyrukta" : L("Queued") },
-    { id: "success", content: isTurkish ? "Tamamlandı" : "Completed" },
-    { id: "failed", content: isTurkish ? "Başarısız" : L("Failed") },
-    { id: "cancelled", content: isTurkish ? "İptal edildi" : L("Cancelled") },
-  ].map((tab) => ({ ...tab, id: tab.id || "all", isLocked: true, onAction: () => navigate(`${location.pathname}${buildSearch(location.search, { status: tab.id, cursor: "" })}`) }));
-  const selectedStatusIndex = Math.max(0, statusTabs.findIndex((tab) => tab.id === (String(effectiveMeta?.status || "") || "all")));
+    { id: "all", content: isTurkish ? "Tümü" : L("All"), patch: { status: "", phase: "" } },
+    { id: "review", content: isTurkish ? "Onay bekliyor" : "Awaiting approval", patch: { status: "success", phase: "generated" } },
+    { id: "running", content: isTurkish ? "Çalışıyor" : L("Running"), patch: { status: "running", phase: "" } },
+    { id: "queued", content: isTurkish ? "Kuyrukta" : L("Queued"), patch: { status: "queued", phase: "" } },
+    { id: "published", content: isTurkish ? "Yayınlandı" : L("Published"), patch: { status: "success", phase: "published" } },
+    { id: "failed", content: isTurkish ? "Başarısız" : L("Failed"), patch: { status: "failed", phase: "" } },
+    { id: "cancelled", content: isTurkish ? "İptal edildi" : L("Cancelled"), patch: { status: "cancelled", phase: "" } },
+  ].map((tab) => ({ ...tab, isLocked: true, onAction: () => navigate(`${location.pathname}${buildSearch(location.search, { ...tab.patch, cursor: "" })}`) }));
+  const currentStatus = String(effectiveMeta?.status || "");
+  const currentPhase = String(effectiveMeta?.phase || "");
+  const selectedStatusIndex = Math.max(0, statusTabs.findIndex((tab) => tab.patch.status === currentStatus && tab.patch.phase === currentPhase));
   const hasFilters = Boolean(effectiveMeta?.q || effectiveMeta?.status || effectiveMeta?.phase || effectiveMeta?.jobType || effectiveMeta?.dateRange || effectiveMeta?.plan || effectiveMeta?.errorType);
 
   return (

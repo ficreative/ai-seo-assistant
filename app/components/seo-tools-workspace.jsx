@@ -7,6 +7,7 @@ import {
   Button,
   BlockStack,
   Box,
+  ButtonGroup,
   Card,
   Checkbox,
   Divider,
@@ -58,7 +59,7 @@ export function SeoToolsWorkspace({
   startImageGeneration, startBlogGeneration, generationLoading,
   generationJob, onGenerationHistory, isPro, freeRemaining,
   queryValue, onQueryChange, statusTab, onStatusChange, scoreBand, onScoreBandChange,
-  productSort, onProductSortChange,
+  productSort, onProductSortChange, metaFilter, onMetaFilterChange, blogMetaFilter, onBlogMetaFilterChange,
   imageQueryValue, onImageQueryChange, imageAltTab, onImageAltTabChange,
   blogQueryValue, onBlogQueryChange, blogStatusTab, onBlogStatusChange,
   onClearFilters, onClearImageFilters, onClearBlogFilters,
@@ -101,16 +102,20 @@ export function SeoToolsWorkspace({
   const scoreChoices = [{ label: tr ? "Kritik (0–59)" : "Critical (0–59)", value: "critical" }, { label: tr ? "İyileştirilmeli (60–84)" : "Needs work (60–84)", value: "needs_work" }, { label: tr ? "İyi (85–100)" : "Good (85–100)", value: "good" }];
   const altChoices = [{ label: tr ? "ALT eksik" : "ALT missing", value: "empty" }, { label: tr ? "ALT dolu" : "ALT filled", value: "filled" }];
   const blogChoices = [{ label: tr ? "Yayınlandı" : "Published", value: "published" }, { label: tr ? "Taslak" : "Draft", value: "unpublished" }];
+  // Meta tag state as stored by the route: "filled", "partial", "empty" (comma list).
+  const metaChoices = [{ label: tr ? "Meta etiketi eksik" : "Missing meta tags", value: "partial,empty" }, { label: tr ? "Tamamlanmış" : "Complete", value: "filled" }];
   const missingChoices = [{ label: tr ? "Meta etiketi eksik" : "Missing meta tags", value: "missing" }, { label: tr ? "Tamamlanmış" : "Complete", value: "complete" }];
   const labelOf = (choices, value) => choices.find((choice) => choice.value === value)?.label || value;
 
   const filterSpec = selectedTab === "products" ? [
     { key: "status", label: tr ? "Durum" : "Status", value: statusTab, empty: "all", set: onStatusChange, choices: statusChoices },
     { key: "score", label: tr ? "SEO skoru" : "SEO score", value: scoreBand, empty: "", set: onScoreBandChange, choices: scoreChoices },
+    { key: "meta", label: tr ? "Meta etiketleri" : "Meta tags", value: metaFilter || "", empty: "", set: onMetaFilterChange, choices: metaChoices },
   ] : selectedTab === "images" ? [
     { key: "alt", label: tr ? "ALT durumu" : "ALT status", value: imageAltTab, empty: "all", set: onImageAltTabChange, choices: altChoices },
   ] : selectedTab === "articles" ? [
     { key: "published", label: tr ? "Yayın durumu" : "Publication", value: blogStatusTab, empty: "all", set: onBlogStatusChange, choices: blogChoices },
+    { key: "meta", label: tr ? "Meta etiketleri" : "Meta tags", value: blogMetaFilter || "", empty: "", set: onBlogMetaFilterChange, choices: metaChoices },
   ] : [
     { key: "meta", label: tr ? "Meta etiketleri" : "Meta tags", value: contentMissing, empty: "all", set: setContentMissing, choices: missingChoices },
   ];
@@ -130,6 +135,38 @@ export function SeoToolsWorkspace({
     { label: tr ? "SEO skoru" : "SEO score", value: "score desc", directionLabel: tr ? "Yüksekten düşüğe" : "Highest first" },
     { label: tr ? "Eksik alanlar" : "Missing fields", value: "missing desc", directionLabel: tr ? "Önce eksikler" : "Missing first" },
   ] : undefined;
+
+  // Quick views: one click sets the filters for a common task. A view is active when the
+  // filters are exactly its own (everything else at the default).
+  const onlyThese = (wanted) => !query && filterSpec.every((spec) => (spec.key in wanted ? spec.value === wanted[spec.key] : (!spec.value || spec.value === spec.empty)));
+  const viewFor = (id, label, wanted) => ({
+    id,
+    label,
+    active: onlyThese(wanted),
+    apply: () => {
+      if (query) setQuery("");
+      filterSpec.forEach((spec) => {
+        const next = spec.key in wanted ? wanted[spec.key] : spec.empty;
+        if ((spec.value || spec.empty) !== next) spec.set(next);
+      });
+    },
+  });
+  const quickViews = (selectedTab === "products" ? [
+    viewFor("all", tr ? "Tümü" : "All", {}),
+    viewFor("missing", tr ? "Meta etiketi eksik" : "Missing meta tags", { meta: "partial,empty" }),
+    viewFor("low", tr ? "Skoru düşük" : "Low score", { score: "critical" }),
+    viewFor("drafts", tr ? "Taslak ürünler" : "Draft products", { status: "draft" }),
+  ] : selectedTab === "images" ? [
+    viewFor("all", tr ? "Tümü" : "All", {}),
+    viewFor("missing", tr ? "ALT eksik" : "Missing ALT", { alt: "empty" }),
+  ] : selectedTab === "articles" ? [
+    viewFor("all", tr ? "Tümü" : "All", {}),
+    viewFor("missing", tr ? "Meta etiketi eksik" : "Missing meta tags", { meta: "partial,empty" }),
+    viewFor("drafts", tr ? "Taslak yazılar" : "Draft articles", { published: "unpublished" }),
+  ] : [
+    viewFor("all", tr ? "Tümü" : "All", {}),
+    viewFor("missing", tr ? "Meta etiketi eksik" : "Missing meta tags", { meta: "missing" }),
+  ]);
 
   const { mode, setMode } = useSetIndexFiltersMode(query || appliedFilters.length ? IndexFiltersMode.Filtering : IndexFiltersMode.Default);
 
@@ -308,6 +345,13 @@ export function SeoToolsWorkspace({
           setMode={setMode}
           cancelAction={{ onAction: clearAll }}
         />
+        <Box paddingInline="300" paddingBlock="200" borderBlockEndWidth="025" borderColor="border">
+          <ButtonGroup variant="segmented">
+            {quickViews.map((view) => (
+              <Button key={view.id} size="slim" pressed={view.active} onClick={view.apply}>{view.label}</Button>
+            ))}
+          </ButtonGroup>
+        </Box>
         {tabError ? (
           <Box padding="400">
             <Banner tone="critical" title={tr ? "Bu sekme yüklenemedi" : "This tab could not be loaded"} action={{ content: tr ? "Tekrar dene" : "Try again", onAction: () => window.location.reload() }}>{tabError}</Banner>

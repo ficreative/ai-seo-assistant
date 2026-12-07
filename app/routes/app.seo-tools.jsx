@@ -437,11 +437,16 @@ export const loader = async ({ request }) => {
   let auditTruncated = false;
   let tabError = "";
   try {
-    if (tab === "products" && scoreFilter) {
+    // Score and meta-tag filters need the whole catalog, not just the current page.
+    const metaStates = String(meta || "").split(",").map((value) => value.trim()).filter(Boolean);
+    if (tab === "products" && (scoreFilter || metaStates.length)) {
       const auditCatalogResult = await listAllProductsForAudit(admin, shopifyQuery, Math.min(1000, Math.max(100, Number(process.env.SEO_AUDIT_MAX_PRODUCTS || 500))));
       audit = auditCatalog(auditCatalogResult.items);
       auditTruncated = auditCatalogResult.truncated;
-      const matchingIds = new Set(audit.rows.filter((row) => row.grade === scoreFilter).map((row) => String(row.id)));
+      const metaState = (row) => (row.metaTitle && row.metaDescription ? "filled" : row.metaTitle || row.metaDescription ? "partial" : "empty");
+      const matchingIds = new Set(audit.rows
+        .filter((row) => (!scoreFilter || row.grade === scoreFilter) && (!metaStates.length || metaStates.includes(metaState(row))))
+        .map((row) => String(row.id)));
       const matchingProducts = auditCatalogResult.items.filter((product) => matchingIds.has(String(product.id)));
       const scorePage = Math.max(1, Number(url.searchParams.get("page") || 1));
       const start = (scorePage - 1) * limit;
@@ -2066,6 +2071,23 @@ const bulkGenerateBlog = useCallback(() => {
     ? `/app/generation-history/${encodeURIComponent(startedJobId)}${location.search || ""}`
     : "";
 
+  // When a job started here finishes, say so even if the merchant scrolled away from the banner.
+  const [notifiedJobId, setNotifiedJobId] = useState(null);
+  useEffect(() => {
+    if (!startedJobDone || !startedJobId || notifiedJobId === startedJobId) return;
+    setNotifiedJobId(startedJobId);
+    const ready = Number(startedJob?.okCount || 0);
+    if (!ready) return;
+    try {
+      window.shopify?.toast?.show(
+        isTurkish ? `${ready} öneri incelemeye hazır` : `${ready} suggestion${ready === 1 ? " is" : "s are"} ready to review`,
+        { duration: 8000, action: isTurkish ? "İncele" : "Review", onAction: () => window.location.assign(startedJobHistoryUrl) },
+      );
+    } catch {
+      // Toasts are informational only.
+    }
+  }, [startedJobDone, startedJobId, notifiedJobId, startedJob?.okCount, isTurkish, startedJobHistoryUrl]);
+
 
 
 
@@ -2544,6 +2566,10 @@ const bulkGenerateBlog = useCallback(() => {
           onScoreBandChange={setScoreBand}
           productSort={productSort}
           onProductSortChange={onProductSortChange}
+          metaFilter={meta}
+          onMetaFilterChange={setMeta}
+          blogMetaFilter={blogSeoStatus}
+          onBlogMetaFilterChange={setBlogSeoStatus}
           imageQueryValue={imageQueryValue}
           onImageQueryChange={setImageQueryValue}
           imageAltTab={imageAltTab}
