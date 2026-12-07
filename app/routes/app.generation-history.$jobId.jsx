@@ -1,5 +1,6 @@
 // app/routes/app.generation-history.$jobId.jsx
 import { useUiText } from "../ui-text.js";
+import { GooglePreview, kindFromGid } from "../components/google-preview.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useFetcher,
@@ -44,6 +45,18 @@ import {
 
 const SETTINGS_NAMESPACE = "ai_seo_assistant";
 const SETTINGS_KEY = "settings";
+
+/** Store name and public domain, used for the Google preview. */
+async function getShopInfo(admin, shop) {
+  try {
+    const res = await admin.graphql(`#graphql
+      query GoogleSnippetShop { shop { name primaryDomain { host } } }`);
+    const json = await res.json();
+    return { name: json?.data?.shop?.name || "", host: json?.data?.shop?.primaryDomain?.host || shop };
+  } catch {
+    return { name: "", host: shop };
+  }
+}
 
 async function getSettingsFromMetafield(admin) {
   const query = `#graphql
@@ -378,9 +391,9 @@ export async function loader({ request, params }) {
       ? await fetchLiveArticleSeo(admin, articleIds)
       : await fetchLiveProductSeo(admin, productIds);
 
-  const settings = await getSettingsFromMetafield(admin);
+  const [settings, shopInfo] = await Promise.all([getSettingsFromMetafield(admin), getShopInfo(admin, session.shop)]);
 
-  return { job, liveSeoMap, settings };
+  return { job, liveSeoMap, settings, shopInfo };
 }
 
 /** ---------------- action ---------------- */
@@ -1097,7 +1110,7 @@ export default function GenerationDetails() {
   hookupJobIdGuard(jobId);
 
   // Loader returns job + liveSeoMap + settings (from metafield). We use settings for preview/quality.
-  const { job: jobFromLoader, liveSeoMap, settings } = useLoaderData();
+  const { job: jobFromLoader, liveSeoMap, settings, shopInfo } = useLoaderData();
 
   const poller = useFetcher();
   const actionFetcher = useFetcher();
@@ -2306,22 +2319,16 @@ export default function GenerationDetails() {
 
       <ProgressBar progress={q.score} />
 
-      <BlockStack gap="100">
-        <Text as="p" variant="bodySm" fontWeight="semibold">
-          {L("Google snippet (approx.)")}
-        </Text>
-        <Text as="p" variant="headingSm">
-          {clampText(draftTitle || it.productTitle || "", q.maxTitle)}
-        </Text>
-        <Text as="p" variant="bodySm" tone="subdued">
-          {`https://${String(settings?.brandName || "your-store")
-            .toLowerCase()
-            .replace(/\s+/g, "")}.com/${/\/Collection\//.test(String(it.productId || "")) ? "collections" : /\/Page\//.test(String(it.productId || "")) ? "pages" : /\/Article\//.test(String(it.productId || "")) ? "blogs" : "products"}/...`}
-        </Text>
-        <Text as="p" variant="bodySm" tone="subdued">
-          {clampText(draftDesc || "", q.maxDesc)}
-        </Text>
-      </BlockStack>
+      <GooglePreview
+        L={L}
+        draft={{ title: fields.metaTitle ? draftTitle : liveTitle, description: fields.metaDescription ? draftDesc : liveDesc }}
+        current={{ title: liveTitle, description: liveDesc }}
+        host={shopInfo?.host || "your-store.com"}
+        siteName={shopInfo?.name || settings?.brandName || ""}
+        kind={kindFromGid(it.targetId || it.productId)}
+        maxTitle={q.maxTitle}
+        maxDesc={q.maxDesc}
+      />
 
       <Divider />
 

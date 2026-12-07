@@ -2,7 +2,6 @@ import { useUiText } from "../ui-text.js";
 import { RelativeTime } from "../components/relative-time.jsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Link,
   useFetcher,
   useLoaderData,
   useLocation,
@@ -32,8 +31,10 @@ import {
   IndexFilters,
   IndexFiltersMode,
   ProgressBar,
-  ChoiceList
+  ChoiceList,
+  Icon,
 } from "@shopify/polaris";
+import { ChevronRightIcon } from "@shopify/polaris-icons";
 
 /** ---------------- server ---------------- */
 export async function loader({ request }) {
@@ -683,6 +684,7 @@ export default function GenerationHistory() {
         id={job.id}
         key={job.id}
         position={index}
+        onClick={() => navigate(to)}
       >
         <IndexTable.Cell>
           <BlockStack gap="050">
@@ -714,9 +716,6 @@ export default function GenerationHistory() {
             style={{ display: "inline-block" }}
           >
             <InlineStack gap="200">
-              <Link to={to} style={{ textDecoration: "none" }} onClick={(e) => e.stopPropagation()}>
-                <Button size="slim">{isTurkish ? "Görüntüle" : "View"}</Button>
-              </Link>
 
               {canRetry ? (
                 <Button
@@ -752,6 +751,9 @@ export default function GenerationHistory() {
               ) : null}
             </InlineStack>
           </span>
+        </IndexTable.Cell>
+        <IndexTable.Cell>
+          <Icon source={ChevronRightIcon} tone="subdued" accessibilityLabel={isTurkish ? "Ayrıntıları aç" : "Open details"} />
         </IndexTable.Cell>
       </IndexTable.Row>
     );
@@ -856,7 +858,7 @@ export default function GenerationHistory() {
                 canCreateNewView={false}
               />
 
-              <div style={{ maxWidth: "100%", overflowX: "auto" }}>
+              {/* IndexTable scrolls sideways on its own; an extra overflow wrapper added a second, inner vertical scrollbar. */}
               <IndexTable
                 resourceName={isTurkish ? { singular: "işlem", plural: "işlem" } : { singular: "job", plural: "jobs" }}
                 itemCount={rows.length}
@@ -865,12 +867,12 @@ export default function GenerationHistory() {
                   { title: L("Status") },
                   { title: isTurkish ? "Sonuç" : "Result" },
                   { title: "" },
+                  { title: "", hidden: true },
                 ]}
                 selectable={false}
               >
                 {rowMarkup}
               </IndexTable>
-              </div>
 
               {rows.length === 0 ? <EmptyState
                 title={isTurkish ? "Üretim bulunamadı" : "No generations found"}
