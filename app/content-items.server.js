@@ -12,7 +12,7 @@ const SEO_FIELDS = `
  */
 export async function fetchContentItems(admin, kind, { limit = 250, query = "", sortKey = "TITLE" } = {}) {
   const field = kind === "pages" ? "pages" : "collections";
-  const extra = kind === "pages" ? "handle updatedAt" : "handle updatedAt image { url altText }";
+  const extra = kind === "pages" ? "handle updatedAt isPublished" : "handle updatedAt image { url altText } ruleSet { appliedDisjunctively }";
   const items = [];
   let cursor = null;
   while (items.length < limit) {
@@ -33,6 +33,9 @@ export async function fetchContentItems(admin, kind, { limit = 250, query = "", 
         handle: node.handle || "",
         updatedAt: node.updatedAt || null,
         image: node.image?.url || null,
+        // Pages: published or hidden. Collections: smart (rule-based) or manual.
+        published: kind === "pages" ? Boolean(node.isPublished) : null,
+        smart: kind === "pages" ? null : Boolean(node.ruleSet),
         metaTitle: String(node.titleTag?.value || "").trim(),
         metaDescription: String(node.descriptionTag?.value || "").trim(),
       });

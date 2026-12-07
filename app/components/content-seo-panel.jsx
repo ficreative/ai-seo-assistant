@@ -2,9 +2,10 @@
 // items, then start a generation job (posted to the /app/content-seo action, reviewed in history).
 import { useEffect, useMemo, useState } from "react";
 import { useFetcher, useLocation, useNavigate } from "react-router";
-import { Badge, Banner, BlockStack, Box, Checkbox, EmptySearchResult, IndexTable, InlineStack, Modal, Text, Thumbnail } from "@shopify/polaris";
+import { Banner, BlockStack, Box, Checkbox, EmptySearchResult, IndexTable, InlineStack, Modal, Text } from "@shopify/polaris";
 import { CollectionIcon, PageIcon } from "@shopify/polaris-icons";
 import { ScoreBadge } from "./score-badge.jsx";
+import { Col, MetaCell, NameCell, StatusCell, seoTableHeadings } from "./seo-table.jsx";
 
 function matches(item, query) {
   const q = String(query || "").trim().toLowerCase();
@@ -64,7 +65,6 @@ export function ContentSeoPanel({ kind, items = [], tr, billing, error: loadErro
   };
 
   const noun = isPages ? (tr ? "sayfa" : "pages") : (tr ? "koleksiyon" : "collections");
-  const missingBadge = <Badge tone="attention">{tr ? "Eksik" : "Missing"}</Badge>;
 
   return (
     <>
@@ -82,12 +82,7 @@ export function ContentSeoPanel({ kind, items = [], tr, billing, error: loadErro
         selectedItemsCount={rowIds.filter((id) => selected.includes(id)).length}
         onSelectionChange={onSelectionChange}
         promotedBulkActions={[{ content: `${tr ? "Öneri üret" : "Generate suggestions"} (${selectedCount})`, onAction: () => setModalOpen(true) }]}
-        headings={[
-          { title: isPages ? (tr ? "Sayfa" : "Page") : (tr ? "Koleksiyon" : "Collection") },
-          { title: tr ? "Skor" : "Score" },
-          { title: tr ? "Meta başlık" : "Meta title" },
-          { title: tr ? "Meta açıklama" : "Meta description" },
-        ]}
+        headings={seoTableHeadings(tr)}
         emptyState={
           <EmptySearchResult
             title={items.length ? (tr ? `Eşleşen ${noun} yok` : `No matching ${noun}`) : (tr ? `Henüz ${noun} yok` : `No ${noun} yet`)}
@@ -98,24 +93,15 @@ export function ContentSeoPanel({ kind, items = [], tr, billing, error: loadErro
       >
         {rows.map((row, index) => (
           <IndexTable.Row id={row.id} key={row.id} position={index} selected={selected.includes(row.id)}>
+            <IndexTable.Cell><NameCell image={row.image || (isPages ? PageIcon : CollectionIcon)} title={row.title} subtitle={`/${isPages ? "pages" : "collections"}/${row.handle}`} /></IndexTable.Cell>
             <IndexTable.Cell>
-              <InlineStack gap="300" blockAlign="center" wrap={false}>
-                <Thumbnail source={row.image || (isPages ? PageIcon : CollectionIcon)} alt={row.title || ""} size="small" />
-                <Box maxWidth="280px">
-                  <BlockStack gap="050">
-                    <Text as="span" fontWeight="semibold" truncate>{row.title || "—"}</Text>
-                    <Text as="span" variant="bodySm" tone="subdued" truncate>{`/${isPages ? "pages" : "collections"}/${row.handle}`}</Text>
-                  </BlockStack>
-                </Box>
-              </InlineStack>
+              {isPages
+                ? <StatusCell tone={row.published ? "success" : "info"} label={row.published ? (tr ? "Yayında" : "Published") : (tr ? "Gizli" : "Hidden")} />
+                : <StatusCell tone={undefined} label={row.smart ? (tr ? "Akıllı" : "Smart") : (tr ? "Manuel" : "Manual")} />}
             </IndexTable.Cell>
-            <IndexTable.Cell><ScoreBadge score={row.score} /></IndexTable.Cell>
-            <IndexTable.Cell>
-              {row.metaTitle ? <Box maxWidth="240px"><Text as="span" truncate>{row.metaTitle}</Text></Box> : missingBadge}
-            </IndexTable.Cell>
-            <IndexTable.Cell>
-              {row.metaDescription ? <Box maxWidth="280px"><Text as="span" tone="subdued" truncate>{row.metaDescription}</Text></Box> : missingBadge}
-            </IndexTable.Cell>
+            <IndexTable.Cell><Col index={2}><ScoreBadge score={row.score} /></Col></IndexTable.Cell>
+            <IndexTable.Cell><MetaCell index={3} value={row.metaTitle} max={60} tr={tr} /></IndexTable.Cell>
+            <IndexTable.Cell><MetaCell index={4} value={row.metaDescription} max={160} tr={tr} /></IndexTable.Cell>
           </IndexTable.Row>
         ))}
       </IndexTable>

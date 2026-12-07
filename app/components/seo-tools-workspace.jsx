@@ -23,7 +23,9 @@ import {
   Thumbnail,
   useSetIndexFiltersMode,
 } from "@shopify/polaris";
-import { ImageIcon } from "@shopify/polaris-icons";
+import { BlogIcon, ImageIcon } from "@shopify/polaris-icons";
+import { auditCatalog } from "../seo-audit.js";
+import { Col, EmptyCell, MetaCell, NameCell, StatusCell, seoTableHeadings } from "./seo-table.jsx";
 
 const ALT_QUALITY_TR = { good: "İyi", review: "İncelenmeli", missing: "Eksik" };
 
@@ -41,18 +43,8 @@ export function nextSelection(current, visibleIds, selectionType, isSelecting, s
   return [...set];
 }
 
-function MetaCell({ value, max, tr }) {
-  const text = String(value || "").trim();
-  if (!text) return <Badge tone="attention">{tr ? "Eksik" : "Missing"}</Badge>;
-  return (
-    <Box maxWidth="240px">
-      <BlockStack gap="050">
-        <Text as="span" truncate>{text}</Text>
-        <Text as="span" variant="bodySm" tone={text.length > max ? "critical" : "subdued"}>{text.length}/{max}</Text>
-      </BlockStack>
-    </Box>
-  );
-}
+// ALT quality as a score, so the Score column means the same thing in every tab.
+const ALT_SCORE = { good: 100, review: 60, missing: 0 };
 
 export function SeoToolsWorkspace({
   data, isTurkish, selectedTab, tabs, setTabById, products, filteredProducts,
@@ -145,7 +137,25 @@ export function SeoToolsWorkspace({
   const resourceName = (singular, plural) => ({ singular, plural });
   const pageLabel = (page, total) => `${page} / ${Math.max(1, total)}`;
 
-  // ---- Tables ----
+  // ---- Tables (same five columns and widths in every tab, see seo-table.jsx) ----
+  const productStatus = (raw) => {
+    const status = String(raw || "").toUpperCase();
+    if (status === "ACTIVE") return { tone: "success", label: tr ? "Aktif" : "Active" };
+    if (status === "DRAFT") return { tone: "info", label: tr ? "Taslak" : "Draft" };
+    if (status === "ARCHIVED") return { tone: undefined, label: tr ? "Arşivlendi" : "Archived" };
+    return { tone: undefined, label: "" };
+  };
+  const articleScores = useMemo(() => {
+    const articles = data.blogArticles || [];
+    const { rows } = auditCatalog(articles.map((article) => ({
+      id: String(article.id),
+      title: article.title,
+      seo: { title: article.seo?.title || article.metaTitle, description: article.seo?.description || article.metaDescription },
+      media: { nodes: [] },
+    })));
+    return new Map(rows.map((row) => [row.id, row.score]));
+  }, [data.blogArticles]);
+
   const productIds = filteredProducts.map((product) => String(product.id));
   const productsTable = (
     <IndexTable
@@ -154,13 +164,7 @@ export function SeoToolsWorkspace({
       selectedItemsCount={productIds.filter((id) => selectedProductIds.includes(id)).length}
       onSelectionChange={(type, isSelecting, selection) => onProductSelectionChange(nextSelection(selectedProductIds, productIds, type, isSelecting, selection))}
       promotedBulkActions={[{ content: `${tr ? "SEO üret" : "Generate SEO"} (${selectedProductIds.length})`, onAction: () => setProductsGenModalOpen(true) }]}
-      headings={[
-        { title: tr ? "Ürün" : "Product" },
-        { title: tr ? "Durum" : "Status" },
-        { title: tr ? "Skor" : "Score" },
-        { title: tr ? "Meta başlık" : "Meta title" },
-        { title: tr ? "Meta açıklama" : "Meta description" },
-      ]}
+      headings={seoTableHeadings(tr)}
       emptyState={emptyState(tr ? "Ürün bulunamadı" : "No products found")}
       pagination={productsPageInfo ? {
         hasPrevious: Boolean(productsPageInfo.hasPreviousPage),
@@ -172,25 +176,13 @@ export function SeoToolsWorkspace({
     >
       {filteredProducts.map((product, index) => {
         const id = String(product.id);
-        const seoTitle = String(product.seo?.title || "");
-        const seoDescription = String(product.seo?.description || "");
-        const status = String(product.status || "").toUpperCase();
         return (
           <IndexTable.Row id={id} key={id} position={index} selected={selectedProductIds.includes(id)}>
-            <IndexTable.Cell>
-              <InlineStack gap="300" blockAlign="center" wrap={false}>
-                <Thumbnail source={product.featuredImage?.url || ImageIcon} alt={product.title} size="small" />
-                <Box maxWidth="260px"><Text as="span" fontWeight="semibold" truncate>{product.title}</Text></Box>
-              </InlineStack>
-            </IndexTable.Cell>
-            <IndexTable.Cell>
-              <Badge tone={status === "ACTIVE" ? "success" : status === "DRAFT" ? "info" : undefined}>
-                {status === "ACTIVE" ? (tr ? "Aktif" : "Active") : status === "DRAFT" ? (tr ? "Taslak" : "Draft") : status === "ARCHIVED" ? (tr ? "Arşivlendi" : "Archived") : "—"}
-              </Badge>
-            </IndexTable.Cell>
-            <IndexTable.Cell><ScoreBadge score={seoAuditById.get(id)?.score} /></IndexTable.Cell>
-            <IndexTable.Cell><MetaCell value={seoTitle} max={60} tr={tr} /></IndexTable.Cell>
-            <IndexTable.Cell><MetaCell value={seoDescription} max={160} tr={tr} /></IndexTable.Cell>
+            <IndexTable.Cell><NameCell image={product.featuredImage?.url || ImageIcon} title={product.title} /></IndexTable.Cell>
+            <IndexTable.Cell><StatusCell {...productStatus(product.status)} /></IndexTable.Cell>
+            <IndexTable.Cell><Col index={2}><ScoreBadge score={seoAuditById.get(id)?.score} /></Col></IndexTable.Cell>
+            <IndexTable.Cell><MetaCell index={3} value={product.seo?.title} max={60} tr={tr} /></IndexTable.Cell>
+            <IndexTable.Cell><MetaCell index={4} value={product.seo?.description} max={160} tr={tr} /></IndexTable.Cell>
           </IndexTable.Row>
         );
       })}
@@ -206,11 +198,7 @@ export function SeoToolsWorkspace({
       onSelectionChange={(type, isSelecting, selection) => onImageSelectionChange(nextSelection(selectedImageIds, imageIds, type, isSelecting, selection))}
       promotedBulkActions={[{ content: `${tr ? "ALT metni üret" : "Generate ALT text"} (${selectedImageIds.length})`, onAction: () => setImageGenModalOpen(true) }]}
       bulkActions={selectedImages.length === 1 ? [{ content: tr ? "ALT metnini elle düzenle" : "Edit ALT text manually", onAction: () => onImagePreview(selectedImages[0]) }] : undefined}
-      headings={[
-        { title: tr ? "Görsel" : "Image" },
-        { title: tr ? "ALT durumu" : "ALT status" },
-        { title: tr ? "ALT metni" : "ALT text" },
-      ]}
+      headings={seoTableHeadings(tr, { fourth: tr ? "ALT metni" : "ALT text", fifth: "" })}
       emptyState={emptyState(tr ? "Görsel bulunamadı" : "No images found")}
       pagination={filteredImageRows.length > imagePageSize ? {
         hasPrevious: imagePage > 1,
@@ -223,20 +211,14 @@ export function SeoToolsWorkspace({
       {visibleImageRows.map((row, index) => {
         const id = String(row.mediaId);
         const alt = String(row.altTextEffective || "");
+        const quality = row.altQuality?.key || "missing";
         return (
           <IndexTable.Row id={id} key={id} position={index} selected={selectedImageIds.includes(id)}>
-            <IndexTable.Cell>
-              <InlineStack gap="300" blockAlign="center" wrap={false}>
-                <Thumbnail source={row.url || ImageIcon} alt={alt || row.productTitle} size="small" />
-                <Box maxWidth="260px"><Text as="span" fontWeight="semibold" truncate>{row.productTitle}</Text></Box>
-              </InlineStack>
-            </IndexTable.Cell>
-            <IndexTable.Cell>
-              <Badge tone={row.altQuality?.tone || "warning"}>{tr ? (ALT_QUALITY_TR[row.altQuality?.key] || "Eksik") : (row.altQuality?.label || "Missing")}</Badge>
-            </IndexTable.Cell>
-            <IndexTable.Cell>
-              <Box maxWidth="360px"><Text as="span" tone={alt ? undefined : "subdued"} truncate>{alt || (tr ? "ALT metni yok" : "No ALT text")}</Text></Box>
-            </IndexTable.Cell>
+            <IndexTable.Cell><NameCell image={row.url || ImageIcon} title={row.productTitle} /></IndexTable.Cell>
+            <IndexTable.Cell><StatusCell {...productStatus(row.productStatus)} /></IndexTable.Cell>
+            <IndexTable.Cell><Col index={2}><ScoreBadge score={ALT_SCORE[quality] ?? 0} /></Col></IndexTable.Cell>
+            <IndexTable.Cell><MetaCell index={3} value={alt} max={125} tr={tr} /></IndexTable.Cell>
+            <IndexTable.Cell><EmptyCell index={4} /></IndexTable.Cell>
           </IndexTable.Row>
         );
       })}
@@ -251,12 +233,7 @@ export function SeoToolsWorkspace({
       selectedItemsCount={articleIds.filter((id) => selectedArticleIds.includes(id)).length}
       onSelectionChange={(type, isSelecting, selection) => onArticleSelectionChange(nextSelection(selectedArticleIds, articleIds, type, isSelecting, selection))}
       promotedBulkActions={[{ content: `${tr ? "Blog SEO üret" : "Generate blog SEO"} (${selectedArticleIds.length})`, onAction: () => setBlogGenModalOpen(true) }]}
-      headings={[
-        { title: tr ? "Yazı" : "Article" },
-        { title: tr ? "Durum" : "Status" },
-        { title: tr ? "Meta başlık" : "Meta title" },
-        { title: tr ? "Meta açıklama" : "Meta description" },
-      ]}
+      headings={seoTableHeadings(tr)}
       emptyState={emptyState(tr ? "Blog yazısı bulunamadı" : "No blog articles found")}
       pagination={blogTotalPages > 1 ? {
         hasPrevious: blogPage > 1,
@@ -271,19 +248,11 @@ export function SeoToolsWorkspace({
         const date = article.publishedAt ? new Date(article.publishedAt).toLocaleDateString(tr ? "tr-TR" : "en-US") : null;
         return (
           <IndexTable.Row id={id} key={id} position={index} selected={selectedArticleIds.includes(id)}>
-            <IndexTable.Cell>
-              <Box maxWidth="300px">
-                <BlockStack gap="050">
-                  <Text as="span" fontWeight="semibold" truncate>{article.title}</Text>
-                  <Text as="span" variant="bodySm" tone="subdued" truncate>{[article.blogTitle, date, `${article.wordCount || 0} ${tr ? "kelime" : "words"}`].filter(Boolean).join(" · ")}</Text>
-                </BlockStack>
-              </Box>
-            </IndexTable.Cell>
-            <IndexTable.Cell>
-              <Badge tone={article.isPublished ? "success" : "info"}>{article.isPublished ? (tr ? "Yayınlandı" : "Published") : (tr ? "Taslak" : "Draft")}</Badge>
-            </IndexTable.Cell>
-            <IndexTable.Cell><MetaCell value={article.seo?.title || article.metaTitle} max={60} tr={tr} /></IndexTable.Cell>
-            <IndexTable.Cell><MetaCell value={article.seo?.description || article.metaDescription} max={160} tr={tr} /></IndexTable.Cell>
+            <IndexTable.Cell><NameCell image={article.image?.url || BlogIcon} title={article.title} subtitle={[article.blogTitle, date].filter(Boolean).join(" · ")} /></IndexTable.Cell>
+            <IndexTable.Cell><StatusCell tone={article.isPublished ? "success" : "info"} label={article.isPublished ? (tr ? "Yayında" : "Published") : (tr ? "Taslak" : "Draft")} /></IndexTable.Cell>
+            <IndexTable.Cell><Col index={2}><ScoreBadge score={articleScores.get(id)} /></Col></IndexTable.Cell>
+            <IndexTable.Cell><MetaCell index={3} value={article.seo?.title || article.metaTitle} max={60} tr={tr} /></IndexTable.Cell>
+            <IndexTable.Cell><MetaCell index={4} value={article.seo?.description || article.metaDescription} max={160} tr={tr} /></IndexTable.Cell>
           </IndexTable.Row>
         );
       })}
