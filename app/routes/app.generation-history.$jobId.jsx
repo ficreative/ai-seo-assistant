@@ -1714,7 +1714,7 @@ export default function GenerationDetails() {
   if (loading) {
     return (
       <Frame>
-        <Page title={L("Generation Details")} fullWidth>
+        <Page title={L("Generation Details")}>
           <Layout>
             <Layout.Section>
               <Card>
@@ -1745,7 +1745,6 @@ export default function GenerationDetails() {
           content: L("Back"),
           onAction: () => navigate(`/app/generation-history${backSearch}`),
         }}
-        fullWidth
       >
         <BlockStack gap="400">
           <Box padding="300" background="bg-surface" borderRadius="200" shadow="300" style={{ position: "sticky", top: 0, zIndex: 3 }}>
@@ -2427,7 +2426,7 @@ export function ErrorBoundary() {
   }
 
   return (
-    <Page title={L("Generation Details")} fullWidth>
+    <Page title={L("Generation Details")}>
       <Banner tone="critical" title={title}>
         <Text as="p" variant="bodyMd">
           {message}
