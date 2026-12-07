@@ -4,7 +4,7 @@ import { ScoreBadge } from "../components/score-badge.jsx";
 import { RelativeTime } from "../components/relative-time.jsx";
 import { useEffect, useMemo, useState } from "react";
 import { useFetcher, useLoaderData, useLocation, useNavigate, useRevalidator, useSearchParams } from "react-router";
-import { ActionList, ChoiceList, Filters, Pagination, Thumbnail, Badge, Banner, BlockStack, Box, Button, Card, Checkbox, Divider, InlineGrid, InlineStack, Modal, Page, Popover, ProgressBar, Text, Tooltip } from "@shopify/polaris";
+import { ChoiceList, EmptySearchResult, IndexFilters, IndexFiltersMode, IndexTable, Thumbnail, Badge, Banner, BlockStack, Box, Button, Card, InlineGrid, InlineStack, Modal, Page, ProgressBar, Text, Tooltip, useSetIndexFiltersMode } from "@shopify/polaris";
 import { authenticate } from "../shopify.server.js";
 import { auditCatalog } from "../seo-audit.js";
 import { getCatalogAudit } from "../catalog-audit.server.js";
@@ -12,7 +12,6 @@ import { createAltTextJob, createGenerateJob } from "../jobs.server.js";
 import { enqueueSeoJob } from "../queue.server.js";
 import { getBillingContext, reserveIfFreePlan } from "../billing.gating.server.js";
 import { adminLocaleFromRequest, resolveOutputLanguage } from "../output-language.js";
-import { EmptyState } from "../components/route-feedback.jsx";
 
 function parseIds(value) {
   try {
@@ -132,79 +131,29 @@ export async function action({ request }) {
   return { ok: false, error: "Unsupported action." };
 }
 
-const issueHelp = (issue) => {
-  if (issue.key === "meta_title") return "Meta title arama sonuçlarında ürün başlığı olarak kullanılır.";
-  if (issue.key === "meta_description") return "Meta description arama sonuçlarında ürün özetini güçlendirir.";
-  if (issue.key === "missing_alt") return "ALT metni görsel erişilebilirliği ve görsel aramayı destekler.";
-  if (issue.key === "duplicate_title" || issue.key === "duplicate_description") return "Tekrarlanan metadata ürünlerin birbirinden ayrılmasını zorlaştırabilir.";
-  return "Bu öneri SEO ve erişilebilirlik kalitesini artırmaya yardımcı olur.";
-};
 
-// Collections and pages: same meta tag rules as products, fixed on the Collections & pages screen.
-function ContentAuditCard({ content, isTurkish, L, search }) {
-  if (!content) return null;
-  const sections = [
-    { kind: "collections", data: content.collections, title: isTurkish ? "Koleksiyonlar" : "Collections", noun: isTurkish ? "koleksiyon" : "collections" },
-    { kind: "pages", data: content.pages, title: isTurkish ? "Sayfalar" : "Pages", noun: isTurkish ? "sayfa" : "pages" },
-  ];
-  const editUrl = (kind) => {
-    const params = new URLSearchParams(search || "");
-    ["q", "issue", "severity", "grade", "fresh", "cursor"].forEach((key) => params.delete(key));
-    params.set("tab", kind);
-    return `/app/seo-tools?${params.toString()}`;
-  };
-  return (
-    <Card>
-      <BlockStack gap="400">
-        <BlockStack gap="100">
-          <Text as="h2" variant="headingMd">{isTurkish ? "Koleksiyon ve sayfa sonuçları" : "Collection and page results"}</Text>
-          <Text as="p" tone="subdued">{isTurkish ? "Koleksiyon ve sayfaların meta başlık ve açıklamaları, ürünlerle aynı kurallarla puanlanır." : "Collection and page meta titles and descriptions are scored with the same rules as products."}</Text>
-        </BlockStack>
-        <InlineGrid columns={{ xs: 1, md: 2 }} gap="400">
-          {sections.map(({ kind, data, title, noun }) => {
-            const attention = (data?.rows || []).filter((row) => row.grade !== "good");
-            const missing = (data?.rows || []).filter((row) => row.issues.some((issue) => issue.severity === "critical")).length;
-            return (
-              <Box key={kind} padding="400" borderWidth="025" borderColor="border" borderRadius="200">
-                <BlockStack gap="300">
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text as="h3" variant="headingSm">{title}</Text>
-                    {data?.available && data.summary.items ? <ScoreBadge score={data.summary.averageScore} /> : null}
-                  </InlineStack>
-                  {!data?.available ? (
-                    <Text as="p" tone="subdued">{isTurkish ? "Bu içerik şu anda okunamadı. Sayfayı yenileyip tekrar deneyin." : "This content could not be read right now. Refresh to try again."}</Text>
-                  ) : !data.summary.items ? (
-                    <Text as="p" tone="subdued">{isTurkish ? `Mağazada ${noun} bulunamadı.` : `No ${noun} found in this store.`}</Text>
-                  ) : (
-                    <>
-                      <Text as="p">{isTurkish
-                        ? `${data.summary.items} ${noun} incelendi · ${data.summary.good} sağlıklı · ${attention.length} dikkat gerekiyor`
-                        : `${data.summary.items} ${noun} scanned · ${data.summary.good} healthy · ${attention.length} need attention`}</Text>
-                      {missing ? <Text as="p" tone="critical">{isTurkish ? `${missing} ${noun} için meta etiketi eksik.` : `${missing} ${noun} are missing meta tags.`}</Text> : null}
-                      {attention.slice(0, 5).map((row) => (
-                        <InlineStack key={row.id} gap="200" blockAlign="center" wrap={false}>
-                          <ScoreBadge score={row.score} suffix={false} />
-                          <BlockStack gap="0">
-                            <Text as="span" fontWeight="semibold">{row.title}</Text>
-                            <Text as="span" variant="bodySm" tone="subdued">{row.issues.map((issue) => L(issue.label)).join(" · ")}</Text>
-                          </BlockStack>
-                        </InlineStack>
-                      ))}
-                      {attention.length > 5 ? <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? `+${attention.length - 5} daha` : `+${attention.length - 5} more`}</Text> : null}
-                      {!attention.length ? <Text as="p" tone="success">{L("No material SEO issues found.")}</Text> : null}
-                    </>
-                  )}
-                  <InlineStack>
-                    <Button url={editUrl(kind)} variant={attention.length ? "primary" : "secondary"}>{isTurkish ? `${title} için SEO üret` : `Improve ${noun}`}</Button>
-                  </InlineStack>
-                </BlockStack>
-              </Box>
-            );
-          })}
-        </InlineGrid>
-      </BlockStack>
-    </Card>
+// Shows a row's issues in one cell: the first one, then "+N" with the rest in a tooltip.
+function IssuesCell({ row, L, tr }) {
+  if (!row.issues.length) return <Text as="span" tone="success">{tr ? "Sorun yok" : "No issues"}</Text>;
+  const label = (issue) => (issue.key === "missing_alt" ? L("{n} product images missing ALT text", { n: row.missingAlt }) : L(issue.label));
+  const [first, ...rest] = row.issues;
+  const content = (
+    <InlineStack gap="100" blockAlign="center" wrap={false}>
+      <Box maxWidth="240px"><Text as="span" tone={first.severity === "critical" ? "critical" : undefined} truncate>{label(first)}</Text></Box>
+      {rest.length ? <Badge>{`+${rest.length}`}</Badge> : null}
+    </InlineStack>
   );
+  return (
+    <Tooltip content={<BlockStack gap="100">{row.issues.map((issue, index) => <Text key={index} as="p" variant="bodySm">• {label(issue)}</Text>)}</BlockStack>}>
+      {content}
+    </Tooltip>
+  );
+}
+
+function MetaLength({ value, max, tr }) {
+  const text = String(value || "");
+  if (!text) return <Badge tone="attention">{tr ? "Eksik" : "Missing"}</Badge>;
+  return <Text as="span" tone={text.length > max ? "critical" : "subdued"}>{`${text.length}/${max}`}</Text>;
 }
 
 export default function SeoAuditPage() {
@@ -213,29 +162,32 @@ export default function SeoAuditPage() {
   const { summary, rows } = audit;
   const openIssues = summary.needsWork + summary.critical;
   const isTurkish = String(locale).toLowerCase().startsWith("tr");
+  const tr = isTurkish;
   const fetcher = useFetcher();
   const revalidator = useRevalidator();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [view, setView] = useState(() => (["collections", "pages"].includes(searchParams.get("view")) ? searchParams.get("view") : "products"));
   const [selected, setSelected] = useState(() => new Set());
-  const [selectionScope, setSelectionScope] = useState("none");
   const [issueFilter, setIssueFilter] = useState(() => searchParams.get("issue") || "all");
   const [severityFilter, setSeverityFilter] = useState(() => searchParams.get("severity") || "all");
   const [gradeFilter, setGradeFilter] = useState(() => searchParams.get("grade") || "all");
   const [productQuery, setProductQuery] = useState(() => searchParams.get("q") || "");
   const [currentPage, setCurrentPage] = useState(1);
   const [showGenerateConfirm, setShowGenerateConfirm] = useState(false);
-  const [expandedRows, setExpandedRows] = useState(() => new Set());
+  const isProducts = view === "products";
+  const viewData = isProducts ? null : content?.[view];
+  const viewRows = isProducts ? rows : (viewData?.rows || []);
   const selectedRows = useMemo(() => rows.filter((row) => selected.has(row.id)), [rows, selected]);
-  const filteredRows = useMemo(() => rows.filter((row) => {
+  const filteredRows = useMemo(() => viewRows.filter((row) => {
     const matchesQuery = !productQuery.trim() || row.title.toLowerCase().includes(productQuery.trim().toLowerCase());
     const matchesIssue = issueFilter === "all" || row.issues.some((issue) => issueFilter === "duplicate_metadata" ? issue.key === "duplicate_title" || issue.key === "duplicate_description" : issue.key === issueFilter);
     const matchesSeverity = severityFilter === "all" || row.issues.some((issue) => issue.severity === severityFilter);
     const matchesGrade = gradeFilter === "all" || (gradeFilter === "attention" ? row.grade !== "good" : row.grade === gradeFilter);
     return matchesQuery && matchesIssue && matchesSeverity && matchesGrade;
-  }), [rows, productQuery, issueFilter, severityFilter, gradeFilter]);
-  const pageSize = 10;
+  }), [viewRows, productQuery, issueFilter, severityFilter, gradeFilter]);
+  const pageSize = 25;
   const pageCount = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const paginatedRows = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
@@ -243,29 +195,20 @@ export default function SeoAuditPage() {
   }, [currentPage, filteredRows]);
   useEffect(() => {
     setCurrentPage(1);
-  }, [productQuery, issueFilter, severityFilter, gradeFilter]);
+  }, [view, productQuery, issueFilter, severityFilter, gradeFilter]);
   useEffect(() => {
     const next = new URLSearchParams(searchParams);
     next.delete("cursor");
+    view !== "products" ? next.set("view", view) : next.delete("view");
     productQuery ? next.set("q", productQuery) : next.delete("q");
     issueFilter !== "all" ? next.set("issue", issueFilter) : next.delete("issue");
     severityFilter !== "all" ? next.set("severity", severityFilter) : next.delete("severity");
     gradeFilter !== "all" ? next.set("grade", gradeFilter) : next.delete("grade");
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
-  }, [productQuery, issueFilter, severityFilter, gradeFilter]);
+  }, [view, productQuery, issueFilter, severityFilter, gradeFilter]);
   useEffect(() => {
     setCurrentPage((page) => Math.min(page, pageCount));
   }, [pageCount]);
-  useEffect(() => {
-    const onKeyDown = (event) => {
-      if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
-        event.preventDefault();
-        document.querySelector("#audit-filters input")?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [productQuery, issueFilter, severityFilter, gradeFilter]);
   const selectedAltRows = useMemo(() => selectedRows.filter((row) => row.missingAlt > 0), [selectedRows]);
   const missingAltCount = selectedAltRows.reduce((sum, row) => sum + row.missingAlt, 0);
   const freeRemaining = Math.max(0, Number(billing?.free?.remaining || 0));
@@ -279,60 +222,76 @@ export default function SeoAuditPage() {
     const targetRows = intent === "generate_missing_alt" ? selectedAltRows : selectedRows;
     fetcher.submit({ intent, productIds: JSON.stringify(targetRows.map((row) => row.id)) }, { method: "post" });
   };
-  const toggle = (id) => setSelected((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); setSelectionScope(next.size ? "manual" : "none"); return next; });
-  const [selectMenuOpen, setSelectMenuOpen] = useState(false);
-  const selectIssues = () => { setSelected(new Set(filteredRows.filter((row) => row.issues.length).map((row) => row.id))); setSelectionScope("filtered"); };
-  const selectFirstTen = () => { setSelected(new Set(filteredRows.slice(0, 10).map((row) => row.id))); setSelectionScope("first10"); };
-  const selectAll = () => { setSelected(new Set(filteredRows.map((row) => row.id))); setSelectionScope("filtered"); };
-  const selectCurrentPage = () => setSelected((current) => {
-    const next = new Set(current);
-    paginatedRows.forEach((row) => next.add(row.id));
-    setSelectionScope("page");
-    return next;
-  });
-  const selectMissingMetadata = () => { setSelected(new Set(filteredRows.filter((row) => row.issues.some((issue) => issue.key === "meta_title" || issue.key === "meta_description")).map((row) => row.id))); setSelectionScope("filtered"); };
-  const selectLowScores = () => { setSelected(new Set(filteredRows.filter((row) => row.score < 70).map((row) => row.id))); setSelectionScope("filtered"); };
-  const fitSelectionToFreeLimit = () => { setSelected(new Set(selectedRows.slice(0, freeRemaining).map((row) => row.id))); setSelectionScope("free-limit"); };
+  const fitSelectionToFreeLimit = () => setSelected(new Set(selectedRows.slice(0, freeRemaining).map((row) => row.id)));
   const limitError = fetcher.data?.ok === false && fetcher.data?.code === "FREE_LIMIT_EXCEEDED";
-  const improveUrl = (title) => {
+  const editUrlForRow = (row) => {
     const params = new URLSearchParams(location.search || "");
-    params.set("tab", "products");
-    params.set("q", title);
-    ["after", "before", "cursor"].forEach((key) => params.delete(key));
+    ["q", "issue", "severity", "grade", "fresh", "cursor", "view"].forEach((key) => params.delete(key));
+    params.set("tab", view);
+    params.set("q", row.title);
+    if (isProducts) params.set("productId", row.id);
     return `/app/seo-tools?${params.toString()}`;
   };
-  const improveUrlForRow = (row) => {
-    const params = new URLSearchParams(location.search || "");
-    params.set("tab", "products");
-    params.set("q", row.title);
-    params.set("productId", row.id);
-    return `/app/seo-tools?${params.toString()}`;
+
+  // IndexTable selection: a page checkbox selects the page; "select all" selects every filtered row.
+  const pageIds = paginatedRows.map((row) => row.id);
+  const allFilteredSelected = filteredRows.length > 0 && filteredRows.every((row) => selected.has(row.id));
+  const onSelectionChange = (type, isSelecting, selection) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      const apply = (ids) => ids.forEach((id) => (isSelecting ? next.add(id) : next.delete(id)));
+      if (type === "all") apply(filteredRows.map((row) => row.id));
+      else if (type === "page") apply(pageIds);
+      else if (type === "single") apply([selection]);
+      else if (Array.isArray(selection)) apply(pageIds.slice(Math.min(...selection), Math.max(...selection) + 1));
+      return next;
+    });
   };
 
   const issueChoices = [
-    { label: isTurkish ? "Tüm sorunlar" : "All issues", value: "all" },
     { label: L("Meta title"), value: "meta_title" },
     { label: L("Meta description"), value: "meta_description" },
-    { label: isTurkish ? "Tekrarlanan meta" : "Duplicate meta tags", value: "duplicate_metadata" },
-    { label: isTurkish ? "Eksik ALT" : "Missing ALT", value: "missing_alt" },
+    { label: tr ? "Tekrarlanan meta" : "Duplicate meta tags", value: "duplicate_metadata" },
+    ...(isProducts ? [{ label: tr ? "Eksik ALT" : "Missing ALT", value: "missing_alt" }] : []),
   ];
   const severityChoices = [
-    { label: isTurkish ? "Tüm öncelikler" : "All priorities", value: "all" },
-    { label: isTurkish ? "Kritik" : "Critical", value: "critical" },
-    { label: isTurkish ? "Uyarı" : "Warning", value: "warning" },
+    { label: tr ? "Kritik" : "Critical", value: "critical" },
+    { label: tr ? "Uyarı" : "Warning", value: "warning" },
   ];
   const gradeChoices = [
-    { label: isTurkish ? "Tüm skorlar" : "All scores", value: "all" },
-    { label: isTurkish ? "Sağlıklı" : "Healthy", value: "good" },
-    { label: isTurkish ? "Dikkat gerekenler" : "Needs attention", value: "attention" },
-    { label: isTurkish ? "Kısmen eksik" : "Needs work", value: "needs_work" },
-    { label: isTurkish ? "Kritik" : "Critical", value: "critical" },
+    { label: tr ? "Sağlıklı" : "Healthy", value: "good" },
+    { label: tr ? "Dikkat gerekenler" : "Needs attention", value: "attention" },
+    { label: tr ? "Kısmen eksik" : "Needs work", value: "needs_work" },
+    { label: tr ? "Kritik" : "Critical", value: "critical" },
   ];
-  const choiceLabel = (choices, value) => choices.find((choice) => choice.value === value)?.label || value;
+  const filterSpec = [
+    { key: "issue", label: tr ? "Sorun türü" : "Issue type", value: issueFilter, set: setIssueFilter, choices: issueChoices },
+    { key: "severity", label: tr ? "Öncelik" : L("Priority"), value: severityFilter, set: setSeverityFilter, choices: severityChoices },
+    { key: "grade", label: tr ? "Skor durumu" : "Score status", value: gradeFilter, set: setGradeFilter, choices: gradeChoices },
+  ];
+  const filters = filterSpec.map((spec) => ({
+    key: spec.key,
+    label: spec.label,
+    pinned: true,
+    filter: <ChoiceList title={spec.label} titleHidden choices={spec.choices} selected={[spec.value]} onChange={(value) => spec.set(value[0] || "all")} />,
+  }));
+  const appliedFilters = filterSpec
+    .filter((spec) => spec.value !== "all")
+    .map((spec) => ({ key: spec.key, label: `${spec.label}: ${spec.choices.find((choice) => choice.value === spec.value)?.label || spec.value}`, onRemove: () => spec.set("all") }));
   const clearAllFilters = () => { setProductQuery(""); setIssueFilter("all"); setSeverityFilter("all"); setGradeFilter("all"); };
+  const { mode, setMode } = useSetIndexFiltersMode(productQuery || appliedFilters.length ? IndexFiltersMode.Filtering : IndexFiltersMode.Default);
+
+  const views = [
+    { id: "products", content: tr ? "Ürünler" : "Products", count: rows.length },
+    { id: "collections", content: tr ? "Koleksiyonlar" : "Collections", count: content?.collections?.available ? content.collections.rows.length : null },
+    { id: "pages", content: tr ? "Sayfalar" : "Pages", count: content?.pages?.available ? content.pages.rows.length : null },
+  ];
+  const viewTabs = views.map((item) => ({ id: item.id, content: item.content, badge: item.count === null ? undefined : String(item.count), onAction: () => setView(item.id), isLocked: true }));
+  const nameHeading = isProducts ? (tr ? "Ürün" : "Product") : view === "pages" ? (tr ? "Sayfa" : "Page") : (tr ? "Koleksiyon" : "Collection");
+  const unavailable = !isProducts && !viewData?.available;
 
   return (
-      <Page fullWidth title={isTurkish ? "SEO Denetimi" : "SEO Audit"} subtitle={isTurkish ? "Neyin düzeltilmesi gerektiğini görün: ürünlerin, koleksiyonların ve sayfaların skoru ve sorunları." : "See what needs fixing: scores and issues for products, collections and pages."} secondaryActions={[{ content: isTurkish ? "Tüm içeriği SEO Araçları'nda düzenle" : "Edit all content in SEO Tools", url: `/app/seo-tools${location.search || ""}` }]}>
+      <Page title={isTurkish ? "SEO Denetimi" : "SEO Audit"} subtitle={isTurkish ? "Neyin düzeltilmesi gerektiğini görün: ürünlerin, koleksiyonların ve sayfaların skoru ve sorunları." : "See what needs fixing: scores and issues for products, collections and pages."} secondaryActions={[{ content: isTurkish ? "Tüm içeriği SEO Araçları'nda düzenle" : "Edit all content in SEO Tools", url: `/app/seo-tools${location.search || ""}` }]}>
       <BlockStack gap="400">
         {fetcher.data?.ok === false ? (
           <Banner
@@ -360,11 +319,11 @@ export default function SeoAuditPage() {
             <BlockStack gap="200">
               <Text as="p">
               {isTurkish ? `Bu ay ${freeRemaining} ürün üretim hakkınız kaldı.` : `You have ${freeRemaining} product generation${freeRemaining === 1 ? "" : "s"} remaining this month.`}
-                {exceedsFreeLimit ? ` Reduce the ${selectedRows.length} selected products before starting.` : ""}
+                {exceedsFreeLimit ? (isTurkish ? ` Başlamadan önce ${selectedRows.length} seçili ürünü azaltın.` : ` Reduce the ${selectedRows.length} selected products before starting.`) : ""}
               </Text>
               {exceedsFreeLimit && freeRemaining > 0 ? (
                 <InlineStack>
-                  <Button onClick={fitSelectionToFreeLimit}>Keep first {freeRemaining} selected</Button>
+                  <Button onClick={fitSelectionToFreeLimit}>{isTurkish ? `İlk ${freeRemaining} seçimi tut` : `Keep first ${freeRemaining} selected`}</Button>
                 </InlineStack>
               ) : null}
             </BlockStack>
@@ -384,94 +343,84 @@ export default function SeoAuditPage() {
         </InlineGrid>
 
         <Card padding="0">
-          <Box padding="400" paddingBlockEnd="200">
-            <InlineStack align="space-between" blockAlign="center" gap="300">
-              <BlockStack gap="050">
-                <Text as="h2" variant="headingMd">{isTurkish ? "Ürün sonuçları" : "Product results"}</Text>
-                <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? `${rows.length} ürünün ${filteredRows.length} tanesi gösteriliyor` : `Showing ${filteredRows.length} of ${rows.length} products`}</Text>
-              </BlockStack>
-              {/* One selection menu instead of six buttons. */}
-              <Popover
-                active={selectMenuOpen}
-                onClose={() => setSelectMenuOpen(false)}
-                activator={<Button disclosure onClick={() => setSelectMenuOpen((open) => !open)}>{isTurkish ? "Seç" : "Select"}</Button>}
-              >
-                <ActionList
-                  onActionAnyItem={() => setSelectMenuOpen(false)}
-                  items={[
-                    { content: isTurkish ? "Sorunlu ürünler (filtreye göre)" : "Products with issues (filtered)", onAction: selectIssues },
-                    { content: isTurkish ? "Meta etiketi eksik olanlar" : "Missing meta tags", onAction: selectMissingMetadata },
-                    { content: isTurkish ? "Skoru 70'in altında olanlar" : "Score below 70", onAction: selectLowScores },
-                    { content: isTurkish ? "Bu sayfa" : "This page", onAction: selectCurrentPage },
-                    { content: isTurkish ? "İlk 10 ürün" : "First 10 products", onAction: selectFirstTen },
-                    { content: isTurkish ? "Tüm ürünler" : "All products", onAction: selectAll },
-                  ]}
+          <IndexFilters
+            tabs={viewTabs}
+            selected={Math.max(0, views.findIndex((item) => item.id === view))}
+            onSelect={(index) => setView(views[index]?.id || "products")}
+            canCreateNewView={false}
+            queryValue={productQuery}
+            queryPlaceholder={isProducts ? (tr ? "Ürün adına göre ara" : "Search by product name") : (tr ? "Ada göre ara" : "Search by name")}
+            onQueryChange={setProductQuery}
+            onQueryClear={() => setProductQuery("")}
+            filters={filters}
+            appliedFilters={appliedFilters}
+            onClearAll={clearAllFilters}
+            mode={mode}
+            setMode={setMode}
+            cancelAction={{ onAction: clearAllFilters }}
+          />
+          {unavailable ? (
+            <Box padding="400">
+              <Banner tone="warning">{tr ? "Bu içerik şu anda okunamadı. Sayfayı yenileyip tekrar deneyin." : "This content could not be read right now. Refresh to try again."}</Banner>
+            </Box>
+          ) : (
+            <IndexTable
+              resourceName={isProducts ? (tr ? { singular: "ürün", plural: "ürün" } : { singular: "product", plural: "products" }) : view === "pages" ? (tr ? { singular: "sayfa", plural: "sayfa" } : { singular: "page", plural: "pages" }) : (tr ? { singular: "koleksiyon", plural: "koleksiyon" } : { singular: "collection", plural: "collections" })}
+              itemCount={filteredRows.length}
+              selectable={isProducts}
+              selectedItemsCount={allFilteredSelected && filteredRows.length > paginatedRows.length ? "All" : pageIds.filter((id) => selected.has(id)).length}
+              hasMoreItems={filteredRows.length > paginatedRows.length}
+              onSelectionChange={onSelectionChange}
+              promotedBulkActions={[{
+                content: `${tr ? "Seçili SEO'yu iyileştir" : "Improve selected SEO"} (${selectedRows.length})`,
+                onAction: () => setShowGenerateConfirm(true),
+                disabled: exceedsFreeLimit || fetcher.state !== "idle",
+              }]}
+              bulkActions={missingAltCount ? [{ content: tr ? `Eksik ALT üret (${missingAltCount} görsel)` : `Generate missing ALT (${missingAltCount} images)`, onAction: () => submit("generate_missing_alt") }] : undefined}
+              headings={[
+                { title: nameHeading },
+                { title: tr ? "Skor" : "Score" },
+                { title: tr ? "Sorunlar" : "Issues" },
+                { title: tr ? "Meta başlık" : "Meta title" },
+                { title: tr ? "Meta açıklama" : "Meta description" },
+                { title: tr ? "İşlem" : "Action", hidden: true },
+              ]}
+              emptyState={
+                <EmptySearchResult
+                  title={viewRows.length ? (tr ? "Eşleşen sonuç yok" : "No matching results") : (tr ? "Henüz içerik yok" : "Nothing here yet")}
+                  description={viewRows.length ? (tr ? "Aramayı veya filtreleri değiştirmeyi deneyin." : "Try changing the search or filters.") : undefined}
+                  withIllustration
                 />
-              </Popover>
-            </InlineStack>
-          </Box>
-          {/* Shopify-style filter bar: search and filter pills on one line. */}
-          <div id="audit-filters">
-            <Filters
-              queryValue={productQuery}
-              queryPlaceholder={isTurkish ? "Ürün adına göre ara  ( / )" : "Search by product name  ( / )"}
-              onQueryChange={setProductQuery}
-              onQueryClear={() => setProductQuery("")}
-              onClearAll={clearAllFilters}
-              filters={[
-                {
-                  key: "issue",
-                  label: isTurkish ? "Sorun türü" : "Issue type",
-                  pinned: true,
-                  filter: <ChoiceList title={isTurkish ? "Sorun türü" : "Issue type"} titleHidden choices={issueChoices} selected={[issueFilter]} onChange={(value) => setIssueFilter(value[0] || "all")} />,
-                },
-                {
-                  key: "severity",
-                  label: isTurkish ? "Öncelik" : L("Priority"),
-                  pinned: true,
-                  filter: <ChoiceList title={isTurkish ? "Öncelik" : L("Priority")} titleHidden choices={severityChoices} selected={[severityFilter]} onChange={(value) => setSeverityFilter(value[0] || "all")} />,
-                },
-                {
-                  key: "grade",
-                  label: isTurkish ? "Skor durumu" : "Score status",
-                  pinned: true,
-                  filter: <ChoiceList title={isTurkish ? "Skor durumu" : "Score status"} titleHidden choices={gradeChoices} selected={[gradeFilter]} onChange={(value) => setGradeFilter(value[0] || "all")} />,
-                },
-              ]}
-              appliedFilters={[
-                ...(issueFilter !== "all" ? [{ key: "issue", label: `${isTurkish ? "Sorun" : "Issue"}: ${choiceLabel(issueChoices, issueFilter)}`, onRemove: () => setIssueFilter("all") }] : []),
-                ...(severityFilter !== "all" ? [{ key: "severity", label: `${isTurkish ? "Öncelik" : L("Priority")}: ${choiceLabel(severityChoices, severityFilter)}`, onRemove: () => setSeverityFilter("all") }] : []),
-                ...(gradeFilter !== "all" ? [{ key: "grade", label: `${isTurkish ? "Skor" : "Score"}: ${choiceLabel(gradeChoices, gradeFilter)}`, onRemove: () => setGradeFilter("all") }] : []),
-              ]}
-            />
-          </div>
-          {/* Bulk action bar: appears once something is selected, stays visible while scrolling. */}
-          {selectedRows.length ? (
-            <div style={{ position: "sticky", top: 0, zIndex: 3 }}>
-              <Box background="bg-surface-secondary" paddingBlock="300" paddingInline="400" borderBlockStartWidth="025" borderColor="border">
-                <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
-                  <InlineStack gap="200" blockAlign="center" wrap>
-                    <Text as="span" fontWeight="semibold">{isTurkish ? `${selectedRows.length} ürün seçili` : `${selectedRows.length} selected`}</Text>
-                    {missingAltCount ? <Text as="span" tone="subdued">{isTurkish ? `· ${missingAltCount} eksik ALT metni` : `· ${missingAltCount} missing ALT texts`}</Text> : null}
-                    {selectionScope !== "none" && selectionScope !== "manual" ? <Badge tone="info">{selectionScope === "page" ? (isTurkish ? "Bu sayfa" : "This page") : selectionScope === "first10" ? (isTurkish ? "İlk 10" : "First 10") : selectionScope === "free-limit" ? (isTurkish ? "Free limite uyarlandı" : "Fit to Free limit") : (isTurkish ? "Filtrelenen sonuçlar" : "Filtered results")}</Badge> : null}
-                    <Button variant="plain" onClick={() => { setSelected(new Set()); setSelectionScope("none"); }}>{isTurkish ? "Seçimi temizle" : "Clear selection"}</Button>
-                  </InlineStack>
-                  <InlineStack gap="200" wrap>
-                    {missingAltCount ? (
-                      <Tooltip content={billing.isPro ? L("Generate ALT text only for selected products with missing image ALT text.") : L("Each image uses one of your monthly Free plan generations.")}>
-                        <Button onClick={() => submit("generate_missing_alt")} disabled={fetcher.state !== "idle"}>{isTurkish ? "Eksik ALT üret" : "Generate missing ALT"}</Button>
-                      </Tooltip>
-                    ) : null}
-                    <Tooltip content={L("Create SEO title and description drafts for the selected products.")}>
-                      <Button variant="primary" onClick={() => setShowGenerateConfirm(true)} disabled={exceedsFreeLimit || fetcher.state !== "idle"} loading={fetcher.state !== "idle"}>
-                        {isTurkish ? "Seçili SEO'yu iyileştir" : "Improve selected SEO"}
-                      </Button>
-                    </Tooltip>
-                  </InlineStack>
-                </InlineStack>
-              </Box>
-            </div>
-          ) : null}
+              }
+              pagination={filteredRows.length > pageSize ? {
+                hasPrevious: currentPage > 1,
+                onPrevious: () => setCurrentPage((page) => Math.max(1, page - 1)),
+                hasNext: currentPage < pageCount,
+                onNext: () => setCurrentPage((page) => Math.min(pageCount, page + 1)),
+                label: `${currentPage} / ${pageCount}`,
+              } : undefined}
+            >
+              {paginatedRows.map((row, index) => (
+                <IndexTable.Row id={row.id} key={row.id} position={index} selected={selected.has(row.id)}>
+                  <IndexTable.Cell>
+                    <InlineStack gap="300" blockAlign="center" wrap={false}>
+                      {isProducts ? <Thumbnail source={row.image || ImageIcon} alt={row.title} size="small" /> : null}
+                      <Box maxWidth="260px"><Text as="span" fontWeight="semibold" truncate>{row.title}</Text></Box>
+                    </InlineStack>
+                  </IndexTable.Cell>
+                  <IndexTable.Cell><ScoreBadge score={row.score} /></IndexTable.Cell>
+                  <IndexTable.Cell><IssuesCell row={row} L={L} tr={tr} /></IndexTable.Cell>
+                  <IndexTable.Cell><MetaLength value={row.metaTitle} max={60} tr={tr} /></IndexTable.Cell>
+                  <IndexTable.Cell><MetaLength value={row.metaDescription} max={160} tr={tr} /></IndexTable.Cell>
+                  <IndexTable.Cell>
+                    <div onClick={(event) => event.stopPropagation()}>
+                      <Button size="slim" url={editUrlForRow(row)}>{tr ? "İyileştir" : "Improve"}</Button>
+                    </div>
+                  </IndexTable.Cell>
+                </IndexTable.Row>
+              ))}
+            </IndexTable>
+          )}
           <Modal
             open={showGenerateConfirm}
             onClose={() => setShowGenerateConfirm(false)}
@@ -491,64 +440,7 @@ export default function SeoAuditPage() {
               </BlockStack>
             </Modal.Section>
           </Modal>
-          <Divider />
-          {filteredRows.length ? paginatedRows.map((row) => (
-            <Box key={row.id} padding="400" borderBlockEndWidth="025" borderColor="border">
-              <InlineStack align="space-between" blockAlign="start" gap="300" wrap>
-                <InlineStack gap="300" blockAlign="start" wrap>
-                  <Checkbox label={isTurkish ? `${row.title} ürününü seç` : `Select ${row.title}`} labelHidden checked={selected.has(row.id)} onChange={() => toggle(row.id)} />
-                  <Thumbnail source={row.image || ImageIcon} alt={row.title} size="small" />
-                  <BlockStack gap="150" inlineAlign="start">
-                  <InlineStack gap="200" blockAlign="center">
-                    <Text as="h3" variant="headingSm">{row.title}</Text>
-                    <ScoreBadge score={row.score} />
-                  </InlineStack>
-                  {row.issues.length ? row.issues
-                    .filter((issue) => {
-                      if (severityFilter !== "all" && issue.severity !== severityFilter) return false;
-                      if (issueFilter === "all") return true;
-                      if (issueFilter === "duplicate_metadata") return issue.key === "duplicate_title" || issue.key === "duplicate_description";
-                      return issue.key === issueFilter;
-                    })
-                    .map((issue, index) => <Tooltip key={`${issue.label}-${index}`} content={issueHelp(issue)}><span><Text as="p" tone={issue.severity === "critical" ? "critical" : "subdued"}>• {issue.key === "missing_alt" ? L("{n} product images missing ALT text", { n: row.missingAlt }) : L(issue.label)}</Text></span></Tooltip>) : <Text as="p" tone="success">{L("No material SEO issues found.")}</Text>}
-                  {expandedRows.has(row.id) ? <InlineStack gap="300" wrap>
-                    <Text as="p" variant="bodySm" tone={row.metaTitle ? "subdued" : "critical"}>
-                      Meta title: {row.metaTitle ? `${row.metaTitle.length}/60` : "missing"}
-                    </Text>
-                    <Text as="p" variant="bodySm" tone={row.metaDescription ? "subdued" : "critical"}>
-                      Meta description: {row.metaDescription ? `${row.metaDescription.length}/160` : "missing"}
-                    </Text>
-                  </InlineStack> : null}
-                  <Button size="slim" variant="plain" onClick={() => setExpandedRows((current) => { const next = new Set(current); if (next.has(row.id)) next.delete(row.id); else next.add(row.id); return next; })}>
-                    {expandedRows.has(row.id) ? (isTurkish ? "Detayları gizle" : "Hide details") : (isTurkish ? "Detayları göster" : "Show details")}
-                  </Button>
-                  </BlockStack>
-                </InlineStack>
-                <Button url={improveUrlForRow(row)}>{isTurkish ? "İyileştir" : "Improve"}</Button>
-              </InlineStack>
-            </Box>
-          )) : <EmptyState
-            title={isTurkish ? "Ürün bulunamadı" : "No products found"}
-            description={isTurkish ? "Filtreleri temizleyin veya SEO Tools ekranından yeni bir işlem başlatın." : "Clear the filters or start a new action from SEO Tools."}
-            primaryAction={{ content: isTurkish ? "Filtreleri temizle" : "Clear filters", onClick: () => { setProductQuery(""); setIssueFilter("all"); setSeverityFilter("all"); setGradeFilter("all"); } }}
-            secondaryAction={{ content: isTurkish ? "SEO Tools'u aç" : L("Open SEO Tools"), url: "/app/seo-tools" }}
-          />}
-          {filteredRows.length > pageSize ? (
-            <Box padding="400">
-              <InlineStack align="center" blockAlign="center" gap="300">
-                <Pagination
-                  hasPrevious={currentPage > 1}
-                  onPrevious={() => setCurrentPage((page) => Math.max(1, page - 1))}
-                  hasNext={currentPage < pageCount}
-                  onNext={() => setCurrentPage((page) => Math.min(pageCount, page + 1))}
-                  label={isTurkish ? `Sayfa ${currentPage} / ${pageCount}` : `Page ${currentPage} of ${pageCount}`}
-                />
-              </InlineStack>
-            </Box>
-          ) : null}
         </Card>
-
-        <ContentAuditCard content={content} isTurkish={isTurkish} L={L} search={location.search} />
       </BlockStack>
     </Page>
   );

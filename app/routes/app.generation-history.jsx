@@ -18,7 +18,6 @@ import prisma from "../db.server.js";
 import { EmptyState, ErrorState } from "../components/route-feedback.jsx";
 import {
   Page,
-  Layout,
   Card,
   IndexTable,
   Text,
@@ -26,7 +25,6 @@ import {
   Button,
   BlockStack,
   InlineStack,
-  InlineGrid,
   Banner,
   IndexFilters,
   IndexFiltersMode,
@@ -448,13 +446,6 @@ export default function GenerationHistory() {
   const appliedFilters = useMemo(() => {
     const out = [];
 
-    if (effectiveMeta?.status) {
-      out.push({
-        key: "status",
-        label: `${L("Status:")} ${L(statusLabel(effectiveMeta.status))}`,
-        onRemove: () => navigate(`${location.pathname}${buildSearch(location.search, { status: "" })}`),
-      });
-    }
     if (effectiveMeta?.phase) {
       out.push({
         key: "phase",
@@ -500,30 +491,6 @@ export default function GenerationHistory() {
   const filters = useMemo(() => {
     return [
       {
-        key: "status",
-        label: L("Status"),
-        filter: (
-          <ChoiceList
-            title={L("Status")}
-            titleHidden
-            choices={[
-              { label: L("All"), value: "" },
-              { label: L("Queued"), value: "queued" },
-              { label: L("Running"), value: "running" },
-              { label: L("Success"), value: "success" },
-              { label: L("Failed"), value: "failed" },
-              { label: L("Cancelled"), value: "cancelled" },
-            ]}
-            selected={[String(effectiveMeta?.status || "")]}
-            onChange={(selected) => {
-              const v = Array.isArray(selected) ? selected[0] : "";
-              navigate(`${location.pathname}${buildSearch(location.search, { status: v })}`);
-            }}
-          />
-        ),
-        shortcut: true,
-      },
-      {
         key: "phase",
         label: L("Phase"),
         filter: (
@@ -547,6 +514,7 @@ export default function GenerationHistory() {
       },
       {
         key: "jobType",
+        pinned: true,
         label: L("Type"),
         filter: (
           <ChoiceList
@@ -571,6 +539,7 @@ export default function GenerationHistory() {
       },
       {
         key: "dateRange",
+        pinned: true,
         label: L("Date"),
         filter: (
           <ChoiceList
@@ -767,136 +736,95 @@ export default function GenerationHistory() {
   // polling hooks active, but render the child outlet when a job is opened.
   if (isChildRoute) return outlet;
 
+  const statusTabs = [
+    { id: "", content: isTurkish ? "Tümü" : L("All") },
+    { id: "running", content: isTurkish ? "Çalışıyor" : L("Running") },
+    { id: "queued", content: isTurkish ? "Kuyrukta" : L("Queued") },
+    { id: "success", content: isTurkish ? "Tamamlandı" : "Completed" },
+    { id: "failed", content: isTurkish ? "Başarısız" : L("Failed") },
+    { id: "cancelled", content: isTurkish ? "İptal edildi" : L("Cancelled") },
+  ].map((tab) => ({ ...tab, id: tab.id || "all", isLocked: true, onAction: () => navigate(`${location.pathname}${buildSearch(location.search, { status: tab.id, cursor: "" })}`) }));
+  const selectedStatusIndex = Math.max(0, statusTabs.findIndex((tab) => tab.id === (String(effectiveMeta?.status || "") || "all")));
+  const hasFilters = Boolean(effectiveMeta?.q || effectiveMeta?.status || effectiveMeta?.phase || effectiveMeta?.jobType || effectiveMeta?.dateRange || effectiveMeta?.plan || effectiveMeta?.errorType);
+
   return (
-    <Page title={t("generationHistory")} fullWidth>
-      <Layout>
-        <Layout.Section>
-          <Card>
-            <BlockStack gap="400">
-              {actionFetcher.data?.message ? (
-                <Banner tone={actionFetcher.data?.ok ? "success" : "critical"}>
-                  <Text as="p" variant="bodyMd">
-                    {actionFetcher.data.message}
-                  </Text>
-                </Banner>
-              ) : null}
-
-              <InlineStack align="space-between" blockAlign="center">
-                <Text as="h2" variant="headingMd">
-                  {L("Jobs")}
-                </Text>
-
-                <InlineStack gap="200">
-                  <Button
-                    onClick={() => poller.load(`${location.pathname}${location.search || ""}`)}
-                    loading={poller.state !== "idle"}
-                  >
-                    {isTurkish ? "Yenile" : "Refresh"}
-                  </Button>
-
-                  <Button
-                    tone="critical"
-                    variant="secondary"
-                    onClick={() => {
-                      const ok = typeof window !== "undefined" && window.confirm(
-                        L("Clear all history? This will delete all jobs for this store.")
-                      );
-                      if (!ok) return;
-                      setLastActionKey("clear_history");
-                      actionFetcher.submit({ _action: "clear_history" }, { method: "post" });
-                    }}
-                  >
-                    {isTurkish ? "Geçmişi temizle" : "Clear history"}
-                  </Button>
-
-                  {!isLatestPage ? (
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        navigate(`${location.pathname}${buildSearch(location.search, { cursor: "" })}`)
-                      }
-                    >
-                      {isTurkish ? "En yeniye dön" : "Back to latest"}
-                    </Button>
-                  ) : null}
-                </InlineStack>
-              </InlineStack>
-              <Text as="p" variant="bodySm" tone="subdued">
-                {Number(effectiveMeta?.totalCount ?? rows.length)} {isTurkish ? "sonuç mevcut filtrelerle eşleşiyor." : `result${Number(effectiveMeta?.totalCount ?? rows.length) === 1 ? "" : "s"} match the current filters.`}
-              </Text>
-
-              <InlineGrid columns={{ xs: 2, sm: 5 }} gap="200">
-                {["running", "queued", "success", "failed", "cancelled"].map((key) => {
-                  const labels = isTurkish ? { running: "Çalışıyor", queued: "Kuyrukta", success: "Tamamlandı", failed: "Başarısız", cancelled: "İptal" } : { running: L("Running"), queued: L("Queued"), success: "Completed", failed: L("Failed"), cancelled: L("Cancelled") };
-                  const tones = { running: "info", queued: "attention", success: "success", failed: "critical", cancelled: "subdued" };
-                  return <Button key={key} variant="tertiary" onClick={() => navigate(`${location.pathname}${buildSearch(location.search, { status: key })}`)}><InlineStack gap="100" blockAlign="center"><Badge tone={tones[key]}>{statusCounts[key] || 0}</Badge><Text as="span" variant="bodySm">{labels[key]}</Text></InlineStack></Button>;
-                })}
-              </InlineGrid>
-              {activeCount > 0 ? <Banner tone="info"><Text as="p" variant="bodySm" aria-live="polite">{isTurkish ? `${activeCount} iş hâlâ çalışıyor. Liste otomatik olarak güncelleniyor.` : `${activeCount} job${activeCount === 1 ? " is" : "s are"} still running. The list refreshes automatically.`}</Text></Banner> : null}
-
-              <IndexFilters
-                mode={mode}
-                setMode={setMode}
-                queryValue={queryValue}
-                queryPlaceholder={isTurkish ? "İş kimliğinde ara..." : "Search job id..."}
-                onQueryChange={onQueryChange}
-                onQueryClear={onQueryClear}
-                filters={filters}
-                appliedFilters={appliedFilters}
-                onClearAll={onClearAll}
-                sortOptions={sortOptions}
-                sortSelected={[String(effectiveMeta?.sort || "createdAt_desc")]}
-                onSort={(selected) => {
-                  const v = Array.isArray(selected) ? selected[0] : "createdAt_desc";
-                  navigate(`${location.pathname}${buildSearch(location.search, { sort: v })}`);
-                }}
-                tabs={[
-                  { id: "all", content: isTurkish ? "Tümü" : L("All"), isLocked: true },
-                ]}
-                selected={0}
-                onSelect={() => {}}
-                canCreateNewView={false}
-              />
-
-              {/* IndexTable scrolls sideways on its own; an extra overflow wrapper added a second, inner vertical scrollbar. */}
-              <IndexTable
-                resourceName={isTurkish ? { singular: "işlem", plural: "işlem" } : { singular: "job", plural: "jobs" }}
-                itemCount={rows.length}
-                headings={[
-                  { title: isTurkish ? "İşlem" : "Generation" },
-                  { title: L("Status") },
-                  { title: isTurkish ? "Sonuç" : "Result" },
-                  { title: "" },
-                  { title: "", hidden: true },
-                ]}
-                selectable={false}
-              >
-                {rowMarkup}
-              </IndexTable>
-
-              {rows.length === 0 ? <EmptyState
+    <Page
+      title={t("generationHistory")}
+      secondaryActions={[
+        { content: isTurkish ? "Yenile" : "Refresh", loading: poller.state !== "idle", onAction: () => poller.load(`${location.pathname}${location.search || ""}`) },
+        {
+          content: isTurkish ? "Geçmişi temizle" : "Clear history",
+          destructive: true,
+          onAction: () => {
+            const ok = typeof window !== "undefined" && window.confirm(L("Clear all history? This will delete all jobs for this store."));
+            if (!ok) return;
+            setLastActionKey("clear_history");
+            actionFetcher.submit({ _action: "clear_history" }, { method: "post" });
+          },
+        },
+      ]}
+    >
+      <BlockStack gap="400">
+        {actionFetcher.data?.message ? (
+          <Banner tone={actionFetcher.data?.ok ? "success" : "critical"}>
+            <Text as="p" variant="bodyMd">{actionFetcher.data.message}</Text>
+          </Banner>
+        ) : null}
+        {activeCount > 0 ? <Banner tone="info"><Text as="p" variant="bodySm" aria-live="polite">{isTurkish ? `${activeCount} iş hâlâ çalışıyor. Liste otomatik olarak güncelleniyor.` : `${activeCount} job${activeCount === 1 ? " is" : "s are"} still running. The list refreshes automatically.`}</Text></Banner> : null}
+        <Card padding="0">
+          <IndexFilters
+            mode={mode}
+            setMode={setMode}
+            queryValue={queryValue}
+            queryPlaceholder={isTurkish ? "İş kimliğinde ara" : "Search job id"}
+            onQueryChange={onQueryChange}
+            onQueryClear={onQueryClear}
+            filters={filters}
+            appliedFilters={appliedFilters}
+            onClearAll={onClearAll}
+            sortOptions={sortOptions}
+            sortSelected={[String(effectiveMeta?.sort || "createdAt_desc")]}
+            onSort={(selected) => {
+              const v = Array.isArray(selected) ? selected[0] : "createdAt_desc";
+              navigate(`${location.pathname}${buildSearch(location.search, { sort: v })}`);
+            }}
+            tabs={statusTabs}
+            selected={selectedStatusIndex}
+            onSelect={(index) => statusTabs[index]?.onAction()}
+            canCreateNewView={false}
+            cancelAction={{ onAction: onClearAll }}
+          />
+          <IndexTable
+            resourceName={isTurkish ? { singular: "işlem", plural: "işlem" } : { singular: "job", plural: "jobs" }}
+            itemCount={rows.length}
+            headings={[
+              { title: isTurkish ? "İşlem" : "Generation" },
+              { title: L("Status") },
+              { title: isTurkish ? "Sonuç" : "Result" },
+              { title: isTurkish ? "İşlemler" : "Actions", hidden: true },
+              { title: "", hidden: true },
+            ]}
+            selectable={false}
+            emptyState={
+              <EmptyState
                 title={isTurkish ? "Üretim bulunamadı" : "No generations found"}
                 description={isTurkish ? "Mevcut filtrelerle eşleşen üretim kaydı yok." : "There are no generation records for the current filters."}
                 primaryAction={{ content: isTurkish ? "Üretim oluştur" : "Create a generation", url: "/app/seo-tools" }}
-                secondaryAction={(effectiveMeta?.q || effectiveMeta?.status || effectiveMeta?.phase || effectiveMeta?.jobType || effectiveMeta?.dateRange || effectiveMeta?.plan || effectiveMeta?.errorType) ? { content: isTurkish ? "Filtreleri temizle" : "Clear filters", onClick: onClearAll } : undefined}
-              /> : null}
-
-              {hasNext ? (
-                <InlineStack align="center">
-                  <Button
-                    variant="secondary"
-                    onClick={() =>
-                      navigate(`${location.pathname}${buildSearch(location.search, { cursor: nextCursor })}`)
-                    }
-                  >
-                    {isTurkish ? "Daha eski işleri yükle" : "Load older"}
-                  </Button>
-                </InlineStack>
-              ) : null}
-            </BlockStack>
-          </Card>
-        </Layout.Section>
-      </Layout>
+                secondaryAction={hasFilters ? { content: isTurkish ? "Filtreleri temizle" : "Clear filters", onClick: onClearAll } : undefined}
+              />
+            }
+            pagination={hasNext || !isLatestPage ? {
+              hasPrevious: !isLatestPage,
+              onPrevious: () => navigate(`${location.pathname}${buildSearch(location.search, { cursor: "" })}`),
+              hasNext,
+              onNext: () => navigate(`${location.pathname}${buildSearch(location.search, { cursor: nextCursor })}`),
+              label: isLatestPage ? (isTurkish ? "En yeni işler" : "Latest jobs") : (isTurkish ? "Daha eski işler" : "Older jobs"),
+            } : undefined}
+          >
+            {rowMarkup}
+          </IndexTable>
+        </Card>
+      </BlockStack>
     </Page>
   );
 }
