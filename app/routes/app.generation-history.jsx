@@ -864,7 +864,7 @@ export default function GenerationHistory() {
 
               <div style={{ maxWidth: "100%", overflowX: "auto" }}>
               <IndexTable
-                resourceName={{ singular: "job", plural: "jobs" }}
+                resourceName={isTurkish ? { singular: "işlem", plural: "işlem" } : { singular: "job", plural: "jobs" }}
                 itemCount={rows.length}
                 headings={[
                   { title: isTurkish ? "İşlem" : "Generation" },
