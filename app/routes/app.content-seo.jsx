@@ -1,9 +1,12 @@
 // Collections & pages SEO: list collections or online store pages with their meta tags,
 // select the ones to improve and start a generation job (reviewed on the job detail page).
 import { useEffect, useMemo, useState } from "react";
+import { CollectionIcon, PageIcon } from "@shopify/polaris-icons";
+import { ScoreBadge } from "../components/score-badge.jsx";
+import { auditContent } from "../seo-audit.js";
 import { useFetcher, useLoaderData, useLocation, useNavigate, useSearchParams } from "react-router";
 import {
-  Badge, Banner, BlockStack, Box, Button, Card, Checkbox, IndexTable, InlineStack, Page, Tabs, Text, useIndexResourceState,
+  Badge, Banner, BlockStack, Box, Button, Card, Checkbox, IndexTable, InlineStack, Page, Tabs, Text, Thumbnail, useIndexResourceState,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import { getBillingContext, reserveIfFreePlan } from "../billing.gating.server.js";
@@ -26,7 +29,7 @@ export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const url = new URL(request.url);
   const tab = TABS.includes(url.searchParams.get("tab")) ? url.searchParams.get("tab") : "collections";
-  const [items, billing] = await Promise.all([fetchContentItems(admin, tab, { limit: MAX_ITEMS }).then((result) => result.items), getBillingContext({ shop: session.shop, admin })]);
+  const [items, billing] = await Promise.all([fetchContentItems(admin, tab, { limit: MAX_ITEMS }).then((result) => { const scores = new Map(auditContent(result.items).rows.map((row) => [row.id, row.score])); return result.items.map((item) => ({ ...item, score: scores.get(item.id) ?? null })); }), getBillingContext({ shop: session.shop, admin })]);
   return {
     tab,
     items,
@@ -176,6 +179,7 @@ export default function ContentSeo() {
             onSelectionChange={handleSelectionChange}
             headings={[
               { title: isPages ? (tr ? "Sayfa" : "Page") : (tr ? "Koleksiyon" : "Collection") },
+              { title: tr ? "Skor" : "Score" },
               { title: tr ? "Meta başlık" : "Meta title" },
               { title: tr ? "Meta açıklama" : "Meta description" },
             ]}
@@ -192,11 +196,15 @@ export default function ContentSeo() {
             {rows.map((row, index) => (
               <IndexTable.Row id={row.id} key={row.id} position={index} selected={selectedResources.includes(row.id)}>
                 <IndexTable.Cell>
-                  <BlockStack gap="050">
-                    <Text as="span" fontWeight="semibold">{row.title || "—"}</Text>
-                    <Text as="span" variant="bodySm" tone="subdued">{`/${isPages ? "pages" : "collections"}/${row.handle}`}</Text>
-                  </BlockStack>
+                  <InlineStack gap="300" blockAlign="center" wrap={false}>
+                    <Thumbnail source={row.image || (isPages ? PageIcon : CollectionIcon)} alt={row.title || ""} size="small" />
+                    <BlockStack gap="050">
+                      <Text as="span" fontWeight="semibold">{row.title || "—"}</Text>
+                      <Text as="span" variant="bodySm" tone="subdued">{`/${isPages ? "pages" : "collections"}/${row.handle}`}</Text>
+                    </BlockStack>
+                  </InlineStack>
                 </IndexTable.Cell>
+                <IndexTable.Cell><ScoreBadge score={row.score} /></IndexTable.Cell>
                 <IndexTable.Cell>
                   {row.metaTitle ? <Text as="span" truncate>{row.metaTitle}</Text> : <Badge tone="attention">{tr ? "Eksik" : "Missing"}</Badge>}
                 </IndexTable.Cell>

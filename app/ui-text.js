@@ -367,11 +367,13 @@ export function isTurkishLocale(locale) {
 /** Translator for a known locale: L("Save draft") → "Taslağı kaydet" for Turkish admins. */
 export function createUiText(locale) {
   const turkish = isTurkishLocale(locale);
-  return (text, vars) => {
+  const translate = (text, vars) => {
     const template = turkish && Object.prototype.hasOwnProperty.call(TR, text) ? TR[text] : text;
     if (!vars) return template;
     return template.replace(/\{(\w+)\}/g, (match, name) => (name in vars ? String(vars[name]) : match));
   };
+  translate.locale = turkish ? "tr" : "en";
+  return translate;
 }
 
 /** Hook version that reads Shopify's `?locale=` and remembers it across in-app navigations. */

@@ -20,6 +20,7 @@ async function scanProducts(admin, limit) {
         products(first: $first, after: $after, sortKey: UPDATED_AT, reverse: true) {
           nodes {
             id title status
+            featuredImage { url(transform: { maxWidth: 120, maxHeight: 120 }) }
             seo { title description }
             media(first: 50) { nodes { ... on MediaImage { id image { url altText } } } }
           }

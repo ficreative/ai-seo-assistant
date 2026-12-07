@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { ScoreBadge } from "./score-badge.jsx";
 import { useFetcher, useLocation, useNavigate } from "react-router";
 import { Badge, Banner, BlockStack, Box, Button, Card, Divider, InlineStack, Text } from "@shopify/polaris";
 
@@ -66,7 +67,7 @@ export function QuickWinCard({ quickWin, isTurkish }) {
                   </Text>
                 </BlockStack>
                 <Box minWidth="72px">
-                  <Badge tone={product.score < 60 ? "critical" : "warning"}>{`${product.score}/100`}</Badge>
+                  <ScoreBadge score={product.score} />
                 </Box>
               </InlineStack>
             </BlockStack>

@@ -47,6 +47,7 @@ export function auditCatalog(products = []) {
       id: product.id,
       title: clean(product.title) || "Untitled product",
       status: product.status,
+      image: product.featuredImage?.url || media.find((item) => item?.image?.url)?.image?.url || null,
       metaTitle: title,
       metaDescription: description,
       score,

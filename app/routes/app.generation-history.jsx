@@ -1,4 +1,5 @@
 import { useUiText } from "../ui-text.js";
+import { RelativeTime } from "../components/relative-time.jsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Link,
@@ -123,13 +124,6 @@ export async function action({ request }) {
 }
 
 /** ---------------- helpers ---------------- */
-function formatDate(ts) {
-  try {
-    return new Date(ts).toLocaleString();
-  } catch {
-    return "";
-  }
-}
 
 function formatDuration(startedAt, finishedAt) {
   const start = startedAt ? new Date(startedAt).getTime() : 0;
@@ -694,7 +688,7 @@ export default function GenerationHistory() {
           <BlockStack gap="050">
             <Text as="span" variant="bodyMd" fontWeight="semibold">{L(jobTypeLabel(job.jobType))}</Text>
             <Text as="span" variant="bodySm" tone="subdued">
-              {`${formatDate(job.createdAt)} · ${L("{n} items", { n: Number(job.total || 0) })}`}
+              <RelativeTime value={job.createdAt} locale={L.locale} />{` · ${L("{n} items", { n: Number(job.total || 0) })}`}
             </Text>
           </BlockStack>
         </IndexTable.Cell>

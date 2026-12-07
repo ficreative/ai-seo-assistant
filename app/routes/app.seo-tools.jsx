@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ScoreBadge } from "../components/score-badge.jsx";
 import {
   useFetcher,
   useLoaderData,
@@ -2320,7 +2321,6 @@ const bulkGenerateBlog = useCallback(() => {
     const seoTone = seoStatus === "filled" ? "success" : seoStatus === "partial" ? "warning" : "subdued";
     const auditRow = seoAuditById.get(String(p.id));
     const seoScore = Number.isFinite(Number(auditRow?.score)) ? Number(auditRow.score) : null;
-    const scoreTone = seoScore === null ? "subdued" : seoScore >= 85 ? "success" : seoScore >= 60 ? "warning" : "critical";
 
     return (
       <IndexTable.Row
@@ -2367,7 +2367,7 @@ const bulkGenerateBlog = useCallback(() => {
 
         {visibleProductColumns.seoStatus ? <IndexTable.Cell><Badge tone={seoTone}>{seoLabel}</Badge></IndexTable.Cell> : null}
 
-        {visibleProductColumns.score ? <IndexTable.Cell><Badge tone={scoreTone}>{seoScore === null ? "—" : `${seoScore}/100`}</Badge></IndexTable.Cell> : null}
+        {visibleProductColumns.score ? <IndexTable.Cell><ScoreBadge score={seoScore} /></IndexTable.Cell> : null}
 
         {visibleProductColumns.title ? <IndexTable.Cell>
           <div

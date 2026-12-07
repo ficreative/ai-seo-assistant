@@ -1,6 +1,6 @@
 // app/routes/app.jsx
 import { useEffect, useMemo, useState } from "react";
-import { Outlet, useLoaderData, useLocation, useNavigate, useRouteError, isRouteErrorResponse } from "react-router";
+import { Outlet, useLoaderData, useLocation, useNavigate, useNavigation, useRouteError, isRouteErrorResponse } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider as ShopifyAppProvider } from "@shopify/shopify-app-react-router/react";
 import { Page, Banner, Text, BlockStack, Box, Button, InlineStack } from "@shopify/polaris";
@@ -8,6 +8,7 @@ import { Page, Banner, Text, BlockStack, Box, Button, InlineStack } from "@shopi
 import { authenticate } from "../shopify.server";
 import { createTranslator } from "../i18n.js";
 import { ErrorState } from "../components/route-feedback.jsx";
+import { PageSkeleton } from "../components/page-skeleton.jsx";
 
 export const loader = async ({ request }) => {
   const { getBillingContext } = await import("../billing.gating.server.js");
@@ -84,6 +85,23 @@ export default function App() {
     const qs = out.toString();
     return qs ? `?${qs}` : "";
   }, [shop, host, embedded, locale]);
+  // While moving to another app page, show a skeleton of the page that is loading.
+  const navigation = useNavigation();
+  const pagePaths = {
+    "/app": isTurkish ? "Ana sayfa" : "Home",
+    "/app/seo-tools": t("seoTools"),
+    "/app/content-seo": isTurkish ? "Koleksiyon ve sayfalar" : "Collections & pages",
+    "/app/seo-audit": t("seoAudit"),
+    "/app/generation-history": t("generationHistory"),
+    "/app/billing": t("billing"),
+    "/app/settings": t("settings"),
+    "/app/support": t("support"),
+  };
+  const pendingPath = navigation.state === "loading" ? navigation.location?.pathname : null;
+  const pendingTitle = pendingPath && pendingPath !== location.pathname
+    ? (pagePaths[pendingPath] ?? (pendingPath.startsWith("/app/generation-history/") ? t("generationHistory") : ""))
+    : null;
+
   return (
     <ShopifyAppProvider apiKey={apiKey} embedded={true}>
       {/* App Bridge app nav (replaces the deprecated NavMenu / static navigation). */}
@@ -119,7 +137,7 @@ export default function App() {
       ) : null}
 
       <a href="#main-content" onFocus={(event) => { event.currentTarget.style.top = "8px"; }} onBlur={(event) => { event.currentTarget.style.top = "-40px"; }} style={{ position: "absolute", top: "-40px", left: "8px", zIndex: 1000, padding: "8px 12px", background: "white", color: "#202223", borderRadius: "4px" }}>{t("skipToContent")}</a>
-      <main id="main-content" tabIndex="-1"><Outlet /></main>
+      <main id="main-content" tabIndex="-1">{pendingTitle !== null ? <PageSkeleton key={navigation.location?.pathname} title={pendingTitle} /> : <Outlet />}</main>
     </ShopifyAppProvider>
   );
 }

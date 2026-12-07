@@ -1,4 +1,5 @@
 import { useUiText } from "../ui-text.js";
+import { RelativeTime } from "../components/relative-time.jsx";
 import { useFetcher, useLoaderData, useLocation, useNavigate, useRevalidator, useRouteError, isRouteErrorResponse } from "react-router";
 import { useState } from "react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
@@ -323,7 +324,7 @@ export default function AppIndex() {
             </InlineGrid>
             <Divider />
             <InlineStack align="space-between" blockAlign="center" gap="200">
-              <Text as="p" variant="bodySm" tone="subdued">{L("Last scan: {date} · {n} products checked", { date: formatDate(scannedAt), n: summary.products })}</Text>
+              <Text as="p" variant="bodySm" tone="subdued">{(() => { const [before, after = ""] = L("Last scan: {date} · {n} products checked", { n: summary.products }).split("{date}"); return <>{before}<RelativeTime value={scannedAt} locale={L.locale} />{after}</>; })()}</Text>
               <Button variant="plain" onClick={refreshScan}>{L("Rescan")}</Button>
             </InlineStack>
           </BlockStack>
@@ -367,7 +368,7 @@ export default function AppIndex() {
                 <InlineStack align="space-between" blockAlign="center" gap="300" wrap={false}>
                   <BlockStack gap="050">
                     <Text as="p" fontWeight="semibold">{L(jobLabel(job.jobType))}</Text>
-                    <Text as="p" tone="subdued" variant="bodySm">{`${formatDate(job.createdAt)} · ${L("{n} items", { n: job.total })}`}</Text>
+                    <Text as="p" tone="subdued" variant="bodySm"><RelativeTime value={job.createdAt} locale={L.locale} />{` · ${L("{n} items", { n: job.total })}`}</Text>
                   </BlockStack>
                   <InlineStack gap="200" blockAlign="center" wrap={false}>
                     <Badge tone={job.status === "failed" ? "critical" : job.phase === "published" ? "success" : "info"}>{phaseText(job)}</Badge>

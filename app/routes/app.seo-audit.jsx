@@ -1,7 +1,10 @@
 import { useUiText } from "../ui-text.js";
+import { ImageIcon } from "@shopify/polaris-icons";
+import { ScoreBadge } from "../components/score-badge.jsx";
+import { RelativeTime } from "../components/relative-time.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFetcher, useLoaderData, useLocation, useNavigate, useRevalidator, useSearchParams } from "react-router";
-import { ActionList, Badge, Banner, BlockStack, Box, Button, Card, Checkbox, Divider, InlineGrid, InlineStack, Modal, Page, Popover, ProgressBar, Select, Text, TextField, Tooltip } from "@shopify/polaris";
+import { ActionList, Thumbnail, Badge, Banner, BlockStack, Box, Button, Card, Checkbox, Divider, InlineGrid, InlineStack, Modal, Page, Popover, ProgressBar, Select, Text, TextField, Tooltip } from "@shopify/polaris";
 import { authenticate } from "../shopify.server.js";
 import { auditCatalog } from "../seo-audit.js";
 import { getCatalogAudit } from "../catalog-audit.server.js";
@@ -129,7 +132,6 @@ export async function action({ request }) {
   return { ok: false, error: "Unsupported action." };
 }
 
-const toneForGrade = (grade) => grade === "good" ? "success" : grade === "critical" ? "critical" : "warning";
 const issueHelp = (issue) => {
   if (issue.key === "meta_title") return "Meta title arama sonuçlarında ürün başlığı olarak kullanılır.";
   if (issue.key === "meta_description") return "Meta description arama sonuçlarında ürün özetini güçlendirir.";
@@ -167,7 +169,7 @@ function ContentAuditCard({ content, isTurkish, L, search }) {
                 <BlockStack gap="300">
                   <InlineStack align="space-between" blockAlign="center">
                     <Text as="h3" variant="headingSm">{title}</Text>
-                    {data?.available && data.summary.items ? <Badge tone={toneForGrade(data.summary.averageScore >= 85 ? "good" : data.summary.averageScore >= 60 ? "needs_work" : "critical")}>{`${data.summary.averageScore}/100`}</Badge> : null}
+                    {data?.available && data.summary.items ? <ScoreBadge score={data.summary.averageScore} /> : null}
                   </InlineStack>
                   {!data?.available ? (
                     <Text as="p" tone="subdued">{isTurkish ? "Bu içerik şu anda okunamadı. Sayfayı yenileyip tekrar deneyin." : "This content could not be read right now. Refresh to try again."}</Text>
@@ -181,7 +183,7 @@ function ContentAuditCard({ content, isTurkish, L, search }) {
                       {missing ? <Text as="p" tone="critical">{isTurkish ? `${missing} ${noun} için meta etiketi eksik.` : `${missing} ${noun} are missing meta tags.`}</Text> : null}
                       {attention.slice(0, 5).map((row) => (
                         <InlineStack key={row.id} gap="200" blockAlign="center" wrap={false}>
-                          <Badge tone={toneForGrade(row.grade)}>{`${row.score}`}</Badge>
+                          <ScoreBadge score={row.score} suffix={false} />
                           <BlockStack gap="0">
                             <Text as="span" fontWeight="semibold">{row.title}</Text>
                             <Text as="span" variant="bodySm" tone="subdued">{row.issues.map((issue) => L(issue.label)).join(" · ")}</Text>
@@ -313,9 +315,6 @@ export default function SeoAuditPage() {
     params.set("productId", row.id);
     return `/app/seo-tools?${params.toString()}`;
   };
-  const formatScanTime = (value) => {
-    try { return new Date(value).toLocaleString(); } catch { return ""; }
-  };
 
   return (
       <Page fullWidth title={isTurkish ? "SEO Denetimi" : "SEO Audit"} subtitle={isTurkish ? "Neyin düzeltilmesi gerektiğini görün: ürünlerin, koleksiyonların ve sayfaların skoru ve sorunları." : "See what needs fixing: scores and issues for products, collections and pages."} secondaryActions={[{ content: isTurkish ? "Tüm içeriği SEO Araçları'nda düzenle" : "Edit all content in SEO Tools", url: `/app/seo-tools${location.search || ""}` }]}>
@@ -358,7 +357,7 @@ export default function SeoAuditPage() {
         ) : null}
         <Banner tone="info" action={{ content: isTurkish ? "Yenile" : "Refresh", onAction: () => { const next = new URLSearchParams(location.search); next.set("fresh", "1"); navigate(`${location.pathname}?${next.toString()}`, { replace: true, preventScrollReset: true }); }, loading: revalidator.state !== "idle" }}>
           <BlockStack gap="100">
-            <Text as="p">{truncated ? (isTurkish ? "Denetim, yapılandırılmış katalog limitine kadar en son güncellenen ürünleri gösteriyor. " : "The audit shows the most recently updated products up to the configured catalog limit. ") : ""}{isTurkish ? `Son tarama: ${formatScanTime(scannedAt)} · ${rows.length} ürün incelendi.` : `Last scan: ${formatScanTime(scannedAt)} · ${rows.length} products scanned.`}</Text>
+            <Text as="p">{truncated ? (isTurkish ? "Denetim, yapılandırılmış katalog limitine kadar en son güncellenen ürünleri gösteriyor. " : "The audit shows the most recently updated products up to the configured catalog limit. ") : ""}{isTurkish ? "Son tarama: " : "Last scan: "}<RelativeTime value={scannedAt} locale={L.locale} />{isTurkish ? ` · ${rows.length} ürün incelendi.` : ` · ${rows.length} products scanned.`}</Text>
             <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? "Bu özet mevcut denetim kapsamına aittir; daha geniş katalog için SEO Tools'u kullanabilirsiniz." : "This summary reflects the current audit scope; use SEO Tools for a broader catalog workflow."}</Text>
           </BlockStack>
         </Banner>
@@ -510,10 +509,11 @@ export default function SeoAuditPage() {
               <InlineStack align="space-between" blockAlign="start" gap="300" wrap>
                 <InlineStack gap="300" blockAlign="start" wrap>
                   <Checkbox label={isTurkish ? `${row.title} ürününü seç` : `Select ${row.title}`} labelHidden checked={selected.has(row.id)} onChange={() => toggle(row.id)} />
+                  <Thumbnail source={row.image || ImageIcon} alt={row.title} size="small" />
                   <BlockStack gap="150">
                   <InlineStack gap="200" blockAlign="center">
                     <Text as="h3" variant="headingSm">{row.title}</Text>
-                    <Badge tone={toneForGrade(row.grade)}>{row.score}/100</Badge>
+                    <ScoreBadge score={row.score} />
                   </InlineStack>
                   {row.issues.length ? row.issues
                     .filter((issue) => {

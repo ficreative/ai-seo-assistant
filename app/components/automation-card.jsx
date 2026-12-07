@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { RelativeTime } from "./relative-time.jsx";
 import { useFetcher } from "react-router";
 import { Badge, Banner, BlockStack, Button, Card, Checkbox, InlineStack, Select, Text } from "@shopify/polaris";
 
@@ -81,7 +82,7 @@ export function AutomationCard({ automation, isPro, isTurkish, billingUrl = "/ap
             {error ? <Banner tone="critical">{error}</Banner> : null}
             <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
               <Text as="p" variant="bodySm" tone="subdued">
-                {lastRun ? `${isTurkish ? "Son kontrol" : "Last check"}: ${lastRun}` : null}
+                {lastRun ? <>{isTurkish ? "Son kontrol: " : "Last check: "}<RelativeTime value={automation.lastRunAt} locale={isTurkish ? "tr" : "en"} /></> : null}
                 {stats && stats.generated ? ` · ${isTurkish ? `Son 30 günde ${stats.generated} öğe hazırlandı, ${stats.published} yayınlandı` : `Last 30 days: ${stats.generated} prepared, ${stats.published} published`}` : null}
               </Text>
               <InlineStack gap="200" blockAlign="center">
