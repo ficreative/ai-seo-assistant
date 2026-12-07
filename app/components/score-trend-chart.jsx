@@ -32,7 +32,10 @@ export function ScoreTrendChart({ points = [], locale = "en", L }) {
 
   const innerW = W - PAD.left - PAD.right;
   const innerH = H - PAD.top - PAD.bottom;
-  const x = (i) => PAD.left + (points.length === 1 ? innerW / 2 : (i / (points.length - 1)) * innerW);
+  // Place points by date, so gaps between scans show as distance on the axis.
+  const t = points.map((p) => Date.parse(`${p.day}T00:00:00Z`));
+  const span = Math.max(1, t.at(-1) - t[0]);
+  const x = (i) => PAD.left + ((t[i] - t[0]) / span) * innerW;
   const y = (score) => PAD.top + innerH - (Math.max(0, Math.min(100, score)) / 100) * innerH;
   const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.averageScore).toFixed(1)}`).join(" ");
   const area = `${line} L${x(points.length - 1).toFixed(1)},${y(0)} L${x(0).toFixed(1)},${y(0)} Z`;
