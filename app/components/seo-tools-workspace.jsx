@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ContentSeoPanel } from "./content-seo-panel.jsx";
 import { ScoreBadge } from "./score-badge.jsx";
 import {
   Badge,
@@ -63,9 +64,10 @@ export function SeoToolsWorkspace({
   const imagePageSize = 25;
   const imageTotalPages = Math.max(1, Math.ceil(filteredImageRows.length / imagePageSize));
   const visibleImageRows = filteredImageRows.slice((imagePage - 1) * imagePageSize, imagePage * imagePageSize);
+  const isContentTab = selectedTab === "collections" || selectedTab === "pages";
   const selectedIndex = Math.max(0, tabs.findIndex((tab) => tab.id === selectedTab));
   const displayTabs = tabs.map((tab) => {
-    const tabSelectedCount = tab.id === "products" ? selectedProductIds.length : tab.id === "images" ? selectedImageIds.length : selectedArticleIds.length;
+    const tabSelectedCount = tab.id === "products" ? selectedProductIds.length : tab.id === "images" ? selectedImageIds.length : tab.id === "articles" ? selectedArticleIds.length : 0;
     const selectedLabel = isTurkish ? "seçili" : "selected";
     return tabSelectedCount ? { ...tab, content: `${tab.content} · ${tabSelectedCount} ${selectedLabel}` } : tab;
   });
@@ -159,6 +161,9 @@ export function SeoToolsWorkspace({
       <Card>
         <BlockStack gap="400">
           <Tabs tabs={displayTabs} selected={selectedIndex} onSelect={(index) => setTabById(displayTabs[index]?.id || "products")} fitted />
+          {isContentTab ? (
+            <ContentSeoPanel kind={selectedTab} items={data.contentItems || []} tr={isTurkish} billing={data.billing} error={data.contentError} />
+          ) : (<>
           <Box padding="400" background="bg-surface-secondary" borderRadius="200">
             <BlockStack gap="200">
               <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
@@ -219,6 +224,7 @@ export function SeoToolsWorkspace({
           {selectedTab === "products" && productsPageInfo ? <InlineStack align="space-between" blockAlign="center" gap="200" wrap><Text as="span" variant="bodySm" tone="subdued">{productsPage} / {Math.max(1, Math.ceil(productsTotalCount / Math.max(1, productsPageSize)))}</Text><InlineStack gap="200"><Button onClick={onProductsPrev} disabled={!productsPageInfo.hasPreviousPage}>‹</Button><Button onClick={onProductsNext} disabled={!productsPageInfo.hasNextPage}>›</Button><Select label="Rows" labelHidden options={[{ label: "25", value: "25" }, { label: "50", value: "50" }, { label: "100", value: "100" }]} value={String(productsPageSize)} onChange={onProductsPageSizeChange} /></InlineStack></InlineStack> : null}
           {selectedTab === "images" && filteredImageRows.length > imagePageSize ? <Pagination hasPrevious={imagePage > 1} onPrevious={() => setImagePage((value) => Math.max(1, value - 1))} hasNext={imagePage < imageTotalPages} onNext={() => setImagePage((value) => Math.min(imageTotalPages, value + 1))} label={`${imagePage} / ${imageTotalPages}`} /> : null}
           {selectedTab === "articles" && blogTotalPages > 1 ? <Pagination hasPrevious={blogPage > 1} onPrevious={onBlogPrev} hasNext={blogPage < blogTotalPages} onNext={onBlogNext} label={`${blogPage} / ${blogTotalPages}`} /> : null}
+          </>)}
         </BlockStack>
       </Card>
       <Modal open={productsGenModalOpen} onClose={() => setProductsGenModalOpen(false)} title={isTurkish ? "Ürün SEO üretimi" : "Generate product SEO"} primaryAction={{ content: isTurkish ? "Üretimi başlat" : "Start generation", onAction: startGeneration, loading: generationLoading, disabled: !selectedProductIds.length || (!genTitle && !genDescription) }} secondaryActions={[{ content: isTurkish ? "İptal" : "Cancel", onAction: () => setProductsGenModalOpen(false) }]}><Modal.Section><BlockStack gap="300"><Text as="p">{selectedProductIds.length} {isTurkish ? "ürün seçildi" : "products selected"}</Text>{selectedProductIds.slice(0, 10).map((id) => { const product = products.find((item) => String(item.id) === String(id)); return <InlineStack key={id} align="space-between"><Text as="span" variant="bodySm">{product?.title || id}</Text><Button variant="plain" onClick={() => excludeItem(selectedProductIds, id, onProductSelectionChange, product?.title || id)}>{isTurkish ? "Hariç bırak" : "Exclude"}</Button></InlineStack>; })}<Text as="p" variant="bodySm" tone="subdued">{isPro ? (isTurkish ? "Pro plan: limit uygulanmaz." : "Pro plan: no monthly limit.") : `${isTurkish ? "Bu işlem" : "This run uses"} ${selectedProductIds.length} ${isTurkish ? `hak (${freeRemaining} kaldı)` : `credits (${freeRemaining} remaining)`}. ~${Math.max(1, Math.ceil(selectedProductIds.length / 10))} min.`}</Text><InlineStack gap="300"><Checkbox label="Title" checked={genTitle} onChange={setGenTitle} /><Checkbox label="Description" checked={genDescription} onChange={setGenDescription} /></InlineStack></BlockStack></Modal.Section></Modal>

@@ -90,7 +90,6 @@ export default function App() {
   const pagePaths = {
     "/app": isTurkish ? "Ana sayfa" : "Home",
     "/app/seo-tools": t("seoTools"),
-    "/app/content-seo": isTurkish ? "Koleksiyon ve sayfalar" : "Collections & pages",
     "/app/seo-audit": t("seoAudit"),
     "/app/generation-history": t("generationHistory"),
     "/app/billing": t("billing"),
@@ -108,7 +107,6 @@ export default function App() {
       <s-app-nav>
         <s-link href={`/app${navQuery}`} rel="home">{isTurkish ? "Ana sayfa" : "Home"}</s-link>
         <s-link href={`/app/seo-tools${navQuery}`}>{t("seoTools")}</s-link>
-        <s-link href={`/app/content-seo${navQuery}`}>{isTurkish ? "Koleksiyon ve sayfalar" : "Collections & pages"}</s-link>
         <s-link href={`/app/seo-audit${navQuery}`}>{t("seoAudit")}</s-link>
         <s-link href={`/app/generation-history${navQuery}`}>{t("generationHistory")}</s-link>
         <s-link href={`/app/billing${navQuery}`}>{t("billing")}</s-link>

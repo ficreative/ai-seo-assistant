@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fetchContentItems } from "../content-items.server.js";
 import { ScoreBadge } from "../components/score-badge.jsx";
 import {
   useFetcher,
@@ -51,7 +52,7 @@ import { enqueueSeoJob } from "../queue.server";
 import { BILLING_PLANS } from "../billing.plans.js";
 import { getBillingContext, reserveIfFreePlan } from "../billing.gating.server.js";
 import { adminLocaleFromRequest, resolveOutputLanguage } from "../output-language.js";
-import { auditCatalog } from "../seo-audit.js";
+import { auditCatalog, auditContent } from "../seo-audit.js";
 import { createTranslator } from "../i18n.js";
 import { SeoToolsWorkspace } from "../components/seo-tools-workspace.jsx";
 const SETTINGS_NAMESPACE = "ai_seo_assistant";
@@ -471,9 +472,24 @@ export const loader = async ({ request }) => {
     }
   }
 
+  // Collections & pages tabs: loaded only when one of them is open.
+  let contentItems = [];
+  let contentError = "";
+  if (tab === "collections" || tab === "pages") {
+    try {
+      const { items } = await fetchContentItems(admin, tab, { limit: 250 });
+      const scores = new Map(auditContent(items).rows.map((row) => [row.id, row.score]));
+      contentItems = items.map((item) => ({ ...item, score: scores.get(item.id) ?? null }));
+    } catch (error) {
+      contentError = error?.message || "Content could not be loaded.";
+    }
+  }
+
   const billing = await getBillingContext({ shop: session.shop, admin });
 
   return jsonResponse({
+    contentItems,
+    contentError,
     shop: session.shop,
     tab,
     lang,
@@ -906,8 +922,10 @@ export default function SeoTools() {
       { id: "products", content: selectedTab === "products" ? `${t("products")} · ${Number(data.productsTotalCount || products.length)}` : t("products") },
       { id: "images", content: selectedTab === "images" ? `${t("images")} · ${Number((data.imageProducts || []).reduce((total, product) => total + (product.images || []).length, 0))}` : t("images") },
       { id: "articles", content: selectedTab === "articles" ? `${t("blogArticles")} · ${Number((data.blogArticles || []).length)}` : t("blogArticles") },
+      { id: "collections", content: selectedTab === "collections" ? `${isTurkish ? "Koleksiyonlar" : "Collections"} · ${Number((data.contentItems || []).length)}` : (isTurkish ? "Koleksiyonlar" : "Collections") },
+      { id: "pages", content: selectedTab === "pages" ? `${isTurkish ? "Sayfalar" : "Pages"} · ${Number((data.contentItems || []).length)}` : (isTurkish ? "Sayfalar" : "Pages") },
     ],
-    [data.blogArticles, data.imageProducts, data.productsTotalCount, products.length, t, selectedTab],
+    [data.blogArticles, data.contentItems, data.imageProducts, data.productsTotalCount, products.length, t, selectedTab, isTurkish],
   );
 
   const [excludedProductIds, setExcludedProductIds] = useState(() => new Set());
@@ -2416,7 +2434,7 @@ const bulkGenerateBlog = useCallback(() => {
   return (
     <Page
       title={t("seoToolsTitle")}
-      subtitle={isTurkish ? "Ürün, görsel ve blog SEO'sunu üretin, düzenleyin ve yayınlayın." : "Generate, edit and publish SEO for products, images and blog posts."}
+      subtitle={isTurkish ? "Ürün, görsel, blog, koleksiyon ve sayfa SEO'sunu üretin, düzenleyin ve yayınlayın." : "Generate, edit and publish SEO for products, images, blog posts, collections and pages."}
       secondaryActions={[{ content: isTurkish ? "Önce sorunları gör (SEO Denetimi)" : "See issues first (SEO Audit)", url: `/app/seo-audit${location.search || ""}` }]}
       fullWidth
     >

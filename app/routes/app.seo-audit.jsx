@@ -151,7 +151,7 @@ function ContentAuditCard({ content, isTurkish, L, search }) {
     const params = new URLSearchParams(search || "");
     ["q", "issue", "severity", "grade", "fresh", "cursor"].forEach((key) => params.delete(key));
     params.set("tab", kind);
-    return `/app/content-seo?${params.toString()}`;
+    return `/app/seo-tools?${params.toString()}`;
   };
   return (
     <Card>

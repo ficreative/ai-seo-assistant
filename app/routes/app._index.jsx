@@ -341,7 +341,7 @@ export default function AppIndex() {
                           <Text as="span" variant="bodySm" tone="subdued">{entry.attention ? L("{n} of {total} need attention", { n: entry.attention, total: entry.items }) : L("All {total} are healthy", { total: entry.items })}</Text>
                         </BlockStack>
                       </InlineStack>
-                      <Button variant="plain" url={contextHref(`/app/content-seo?tab=${entry.kind}`)}>{entry.attention ? L("Improve") : L("View")}</Button>
+                      <Button variant="plain" url={contextHref(`/app/seo-tools?tab=${entry.kind}`)}>{entry.attention ? L("Improve") : L("View")}</Button>
                     </InlineStack>
                   </Box>
                 ))}
