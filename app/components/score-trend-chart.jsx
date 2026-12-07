@@ -1,15 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BlockStack, InlineStack, Text } from "@shopify/polaris";
 
-const W = 600;
-const H = 180;
-const PAD = { top: 12, right: 12, bottom: 26, left: 30 };
+const H = 160;
+const PAD = { top: 12, right: 10, bottom: 24, left: 28 };
 
-function shortDate(iso, locale) {
+// Points are grouped by UTC day on the server, so label them by that same day.
+function shortDay(day, locale) {
   try {
-    return new Date(iso).toLocaleDateString(locale === "tr" ? "tr-TR" : "en-US", { day: "numeric", month: "short" });
+    return new Date(`${day}T12:00:00Z`).toLocaleDateString(locale === "tr" ? "tr-TR" : "en-US", { day: "numeric", month: "short", timeZone: "UTC" });
   } catch {
-    return "";
+    return day;
   }
 }
 
@@ -17,7 +17,17 @@ function shortDate(iso, locale) {
 export function ScoreTrendChart({ points = [], locale = "en", L }) {
   const [active, setActive] = useState(null);
   const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  const [W, setW] = useState(320);
+  const boxRef = useRef(null);
+  useEffect(() => {
+    setMounted(true);
+    const el = boxRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    // Draw at the real width so text keeps its size instead of being scaled with the SVG.
+    const observer = new ResizeObserver(([entry]) => setW(Math.max(220, Math.round(entry.contentRect.width))));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   if (points.length < 2) return null;
 
   const innerW = W - PAD.left - PAD.right;
@@ -36,12 +46,13 @@ export function ScoreTrendChart({ points = [], locale = "en", L }) {
     <BlockStack gap="200">
       <InlineStack gap="200" blockAlign="baseline">
         <Text as="p" variant="headingLg">{points[shown].averageScore}</Text>
-        <Text as="p" tone="subdued" variant="bodySm">{mounted ? shortDate(points[shown].createdAt, locale) : ""}</Text>
+        <Text as="p" tone="subdued" variant="bodySm">{mounted ? shortDay(points[shown].day, locale) : ""}</Text>
         {active === null && delta !== 0 ? (
           <Text as="p" variant="bodySm" tone={delta > 0 ? "success" : "critical"}>{`${delta > 0 ? "+" : ""}${delta} ${L("in this period")}`}</Text>
         ) : null}
       </InlineStack>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={L("SEO score trend")} onMouseLeave={() => setActive(null)} style={{ display: "block", overflow: "visible" }}>
+      <div ref={boxRef} style={{ width: "100%" }}>
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={L("SEO score trend")} onMouseLeave={() => setActive(null)} style={{ display: "block", overflow: "visible" }}>
         {[0, 50, 100].map((v) => (
           <g key={v}>
             <line x1={PAD.left} x2={W - PAD.right} y1={y(v)} y2={y(v)} stroke="var(--p-color-border-secondary)" strokeDasharray={v === 0 ? undefined : "3 4"} />
@@ -57,9 +68,10 @@ export function ScoreTrendChart({ points = [], locale = "en", L }) {
           </g>
         ))}
         {mounted ? labelIdx.map((i) => (
-          <text key={i} x={x(i)} y={H - 6} textAnchor={i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"} fontSize="11" fill="var(--p-color-text-secondary)">{shortDate(points[i].createdAt, locale)}</text>
+          <text key={i} x={x(i)} y={H - 6} textAnchor={i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"} fontSize="11" fill="var(--p-color-text-secondary)">{shortDay(points[i].day, locale)}</text>
         )) : null}
       </svg>
+      </div>
     </BlockStack>
   );
 }
