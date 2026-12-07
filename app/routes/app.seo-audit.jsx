@@ -510,7 +510,7 @@ export default function SeoAuditPage() {
                 <InlineStack gap="300" blockAlign="start" wrap>
                   <Checkbox label={isTurkish ? `${row.title} ürününü seç` : `Select ${row.title}`} labelHidden checked={selected.has(row.id)} onChange={() => toggle(row.id)} />
                   <Thumbnail source={row.image || ImageIcon} alt={row.title} size="small" />
-                  <BlockStack gap="150">
+                  <BlockStack gap="150" inlineAlign="start">
                   <InlineStack gap="200" blockAlign="center">
                     <Text as="h3" variant="headingSm">{row.title}</Text>
                     <ScoreBadge score={row.score} />
