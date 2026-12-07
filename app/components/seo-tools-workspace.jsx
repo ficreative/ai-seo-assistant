@@ -41,11 +41,6 @@ export function nextSelection(current, visibleIds, selectionType, isSelecting, s
   return [...set];
 }
 
-// Keep clicks on buttons inside a row from also toggling the row's checkbox.
-function RowAction({ children }) {
-  return <div onClick={(event) => event.stopPropagation()}>{children}</div>;
-}
-
 function MetaCell({ value, max, tr }) {
   const text = String(value || "").trim();
   if (!text) return <Badge tone="attention">{tr ? "Eksik" : "Missing"}</Badge>;
@@ -84,7 +79,6 @@ export function SeoToolsWorkspace({
 }) {
   const tr = isTurkish;
   const [imagePage, setImagePage] = useState(1);
-  const [articlePreview, setArticlePreview] = useState(null);
   const [contentQuery, setContentQuery] = useState("");
   const [contentMissing, setContentMissing] = useState("all");
   const imagePageSize = 25;
@@ -166,7 +160,6 @@ export function SeoToolsWorkspace({
         { title: tr ? "Skor" : "Score" },
         { title: tr ? "Meta başlık" : "Meta title" },
         { title: tr ? "Meta açıklama" : "Meta description" },
-        { title: tr ? "İşlem" : "Action", hidden: true },
       ]}
       emptyState={emptyState(tr ? "Ürün bulunamadı" : "No products found")}
       pagination={productsPageInfo ? {
@@ -198,9 +191,6 @@ export function SeoToolsWorkspace({
             <IndexTable.Cell><ScoreBadge score={seoAuditById.get(id)?.score} /></IndexTable.Cell>
             <IndexTable.Cell><MetaCell value={seoTitle} max={60} tr={tr} /></IndexTable.Cell>
             <IndexTable.Cell><MetaCell value={seoDescription} max={160} tr={tr} /></IndexTable.Cell>
-            <IndexTable.Cell>
-              <RowAction><Button variant="plain" onClick={() => setProductPreview({ ...product, seoTitle, seoDesc: seoDescription })}>{tr ? "Önizle" : "Preview"}</Button></RowAction>
-            </IndexTable.Cell>
           </IndexTable.Row>
         );
       })}
@@ -215,11 +205,11 @@ export function SeoToolsWorkspace({
       selectedItemsCount={imageIds.filter((id) => selectedImageIds.includes(id)).length}
       onSelectionChange={(type, isSelecting, selection) => onImageSelectionChange(nextSelection(selectedImageIds, imageIds, type, isSelecting, selection))}
       promotedBulkActions={[{ content: `${tr ? "ALT metni üret" : "Generate ALT text"} (${selectedImageIds.length})`, onAction: () => setImageGenModalOpen(true) }]}
+      bulkActions={selectedImages.length === 1 ? [{ content: tr ? "ALT metnini elle düzenle" : "Edit ALT text manually", onAction: () => onImagePreview(selectedImages[0]) }] : undefined}
       headings={[
         { title: tr ? "Görsel" : "Image" },
         { title: tr ? "ALT durumu" : "ALT status" },
         { title: tr ? "ALT metni" : "ALT text" },
-        { title: tr ? "İşlem" : "Action", hidden: true },
       ]}
       emptyState={emptyState(tr ? "Görsel bulunamadı" : "No images found")}
       pagination={filteredImageRows.length > imagePageSize ? {
@@ -247,9 +237,6 @@ export function SeoToolsWorkspace({
             <IndexTable.Cell>
               <Box maxWidth="360px"><Text as="span" tone={alt ? undefined : "subdued"} truncate>{alt || (tr ? "ALT metni yok" : "No ALT text")}</Text></Box>
             </IndexTable.Cell>
-            <IndexTable.Cell>
-              <RowAction><Button variant="plain" onClick={() => onImagePreview(row)}>{tr ? "Düzenle" : "Edit"}</Button></RowAction>
-            </IndexTable.Cell>
           </IndexTable.Row>
         );
       })}
@@ -269,7 +256,6 @@ export function SeoToolsWorkspace({
         { title: tr ? "Durum" : "Status" },
         { title: tr ? "Meta başlık" : "Meta title" },
         { title: tr ? "Meta açıklama" : "Meta description" },
-        { title: tr ? "İşlem" : "Action", hidden: true },
       ]}
       emptyState={emptyState(tr ? "Blog yazısı bulunamadı" : "No blog articles found")}
       pagination={blogTotalPages > 1 ? {
@@ -298,9 +284,6 @@ export function SeoToolsWorkspace({
             </IndexTable.Cell>
             <IndexTable.Cell><MetaCell value={article.seo?.title || article.metaTitle} max={60} tr={tr} /></IndexTable.Cell>
             <IndexTable.Cell><MetaCell value={article.seo?.description || article.metaDescription} max={160} tr={tr} /></IndexTable.Cell>
-            <IndexTable.Cell>
-              <RowAction><Button variant="plain" onClick={() => setArticlePreview(article)}>{tr ? "Önizle" : "Preview"}</Button></RowAction>
-            </IndexTable.Cell>
           </IndexTable.Row>
         );
       })}
@@ -367,8 +350,6 @@ export function SeoToolsWorkspace({
       <Modal open={productsGenModalOpen} onClose={() => setProductsGenModalOpen(false)} title={isTurkish ? "Ürün SEO üretimi" : "Generate product SEO"} primaryAction={{ content: isTurkish ? "Üretimi başlat" : "Start generation", onAction: startGeneration, loading: generationLoading, disabled: !selectedProductIds.length || (!genTitle && !genDescription) }} secondaryActions={[{ content: isTurkish ? "İptal" : "Cancel", onAction: () => setProductsGenModalOpen(false) }]}><Modal.Section><BlockStack gap="300"><Text as="p">{selectedProductIds.length} {isTurkish ? "ürün seçildi" : "products selected"}</Text>{selectedProductIds.slice(0, 10).map((id) => { const product = products.find((item) => String(item.id) === String(id)); return <InlineStack key={id} align="space-between"><Text as="span" variant="bodySm">{product?.title || id}</Text><Button variant="plain" onClick={() => excludeItem(selectedProductIds, id, onProductSelectionChange, product?.title || id)}>{isTurkish ? "Hariç bırak" : "Exclude"}</Button></InlineStack>; })}<Text as="p" variant="bodySm" tone="subdued">{isPro ? (isTurkish ? "Pro plan: limit uygulanmaz." : "Pro plan: no monthly limit.") : `${isTurkish ? "Bu işlem" : "This run uses"} ${selectedProductIds.length} ${isTurkish ? `hak (${freeRemaining} kaldı)` : `credits (${freeRemaining} remaining)`}. ~${Math.max(1, Math.ceil(selectedProductIds.length / 10))} min.`}</Text><InlineStack gap="300"><Checkbox label="Title" checked={genTitle} onChange={setGenTitle} /><Checkbox label="Description" checked={genDescription} onChange={setGenDescription} /></InlineStack></BlockStack></Modal.Section></Modal>
       <Modal open={imageGenModalOpen} onClose={() => setImageGenModalOpen(false)} title={isTurkish ? "ALT metni üretimi" : "Generate ALT text"} primaryAction={{ content: isTurkish ? "Üretimi başlat" : "Start generation", onAction: startImageGeneration, loading: generationLoading, disabled: !selectedImageIds.length || (!isPro && selectedImageIds.length > freeRemaining) }} secondaryActions={[{ content: isTurkish ? "İptal" : "Cancel", onAction: () => setImageGenModalOpen(false) }]}><Modal.Section><BlockStack gap="200"><Text as="p">{selectedImageIds.length} {isTurkish ? "görsel seçildi" : "images selected"} · ~{Math.max(1, Math.ceil(selectedImageIds.length / 10))} min.</Text>{selectedImages.slice(0, 5).map((row) => <InlineStack key={row.mediaId} gap="200" blockAlign="center"><Thumbnail source={row.url} alt={row.productTitle} size="small" /><Text as="span" variant="bodySm">{row.altTextEffective || (isTurkish ? "Mevcut ALT yok" : "No current ALT")}</Text><Button variant="plain" onClick={() => excludeItem(selectedImageIds, row.mediaId, onImageSelectionChange, row.productTitle)}>{isTurkish ? "Hariç bırak" : "Exclude"}</Button></InlineStack>)}{!isPro ? <Text as="p" variant="bodySm" tone={selectedImageIds.length > freeRemaining ? "critical" : "subdued"}>{selectedImageIds.length > freeRemaining ? (isTurkish ? `Ücretsiz planda bu ay ${freeRemaining} üretim hakkınız kaldı. Seçimi azaltın veya Pro'ya geçin.` : `You have ${freeRemaining} free generations left this month. Select fewer images or upgrade to Pro.`) : (isTurkish ? `Bu işlem ${selectedImageIds.length} hak kullanır (${freeRemaining} kaldı).` : `This run uses ${selectedImageIds.length} credits (${freeRemaining} remaining).`)}</Text> : null}</BlockStack></Modal.Section></Modal>
       <Modal open={blogGenModalOpen} onClose={() => setBlogGenModalOpen(false)} title={isTurkish ? "Blog SEO üretimi" : "Generate blog SEO"} primaryAction={{ content: isTurkish ? "Üretimi başlat" : "Start generation", onAction: startBlogGeneration, loading: generationLoading, disabled: !selectedArticleIds.length || (!blogGenTitle && !blogGenDescription) }} secondaryActions={[{ content: isTurkish ? "İptal" : "Cancel", onAction: () => setBlogGenModalOpen(false) }]}><Modal.Section><BlockStack gap="300"><Text as="p">{selectedArticleIds.length} {isTurkish ? "blog yazısı seçildi" : "articles selected"} · ~{Math.max(1, Math.ceil(selectedArticleIds.length / 10))} min.</Text>{selectedArticleIds.slice(0, 5).map((id) => { const article = pagedBlogArticles.find((item) => String(item.id) === String(id)); return <InlineStack key={id} align="space-between"><Text as="span" variant="bodySm">{article?.title || id}</Text><Button variant="plain" onClick={() => excludeItem(selectedArticleIds, id, onArticleSelectionChange, article?.title || id)}>{isTurkish ? "Hariç bırak" : "Exclude"}</Button></InlineStack>; })}<InlineStack gap="300"><Checkbox label="Title" checked={blogGenTitle} onChange={setBlogGenTitle} /><Checkbox label="Description" checked={blogGenDescription} onChange={setBlogGenDescription} /></InlineStack></BlockStack></Modal.Section></Modal>
-      <Modal open={Boolean(productPreview)} onClose={() => setProductPreview(null)} title={isTurkish ? "SEO önizlemesi" : "SEO preview"} primaryAction={{ content: isTurkish ? "Kapat" : "Close", onAction: () => setProductPreview(null) }}><Modal.Section><BlockStack gap="200"><Text as="h3" variant="headingMd">{productPreview?.title}</Text><Text as="p" tone="subdued">{productPreview?.seoTitle || (isTurkish ? "Meta title eksik" : "Meta title missing")} · {String(productPreview?.seoTitle || "").length}/60</Text><Text as="p">{productPreview?.seoDesc || (isTurkish ? "Meta description eksik" : "Meta description missing")}</Text><Text as="p" variant="bodySm" tone="subdued">{String(productPreview?.seoDesc || "").length}/160</Text></BlockStack></Modal.Section></Modal>
-      <Modal open={Boolean(articlePreview)} onClose={() => setArticlePreview(null)} title={isTurkish ? "Blog SEO önizlemesi" : "Blog SEO preview"} primaryAction={{ content: isTurkish ? "Kapat" : "Close", onAction: () => setArticlePreview(null) }}><Modal.Section><BlockStack gap="200"><Text as="h3" variant="headingMd">{articlePreview?.title}</Text><Text as="p" variant="bodySm" tone="subdued">{articlePreview?.blogTitle || "—"} · {articlePreview?.author || "—"} · {articlePreview?.wordCount || 0} {isTurkish ? "kelime" : "words"}</Text><Divider /><Text as="p" tone={articlePreview?.seoTitle ? undefined : "subdued"}>{articlePreview?.seoTitle || (isTurkish ? "Meta title eksik" : "Meta title missing")}</Text><Text as="p" tone={articlePreview?.seoDescription ? undefined : "subdued"}>{articlePreview?.seoDescription || (isTurkish ? "Meta description eksik" : "Meta description missing")}</Text></BlockStack></Modal.Section></Modal>
       <Modal open={isImagePreviewOpen} onClose={onCloseImagePreview} title={isTurkish ? "Görsel ayrıntıları" : "Image details"} primaryAction={{ content: isTurkish ? "ALT kaydet" : "Save ALT", onAction: onSaveImageAlt, loading: imageSaveLoading }} secondaryActions={[{ content: isTurkish ? "Kapat" : "Close", onAction: onCloseImagePreview }]}><Modal.Section><BlockStack gap="300"><Thumbnail source={imagePreviewRow?.url} alt={imagePreviewRow?.productTitle || "Image"} size="large" /><Text as="p" fontWeight="semibold">{imagePreviewRow?.productTitle}</Text><TextField label={isTurkish ? "Mevcut ALT metni" : "Current ALT text"} value={imageAltDraft} onChange={setImageAltDraft} autoComplete="off" /></BlockStack></Modal.Section></Modal>
       {generationJob ? <Banner tone="info"><BlockStack gap="200"><Text as="p">{generationJob.processed} / {generationJob.total} {isTurkish ? "öğe işlendi" : "items processed"}</Text><ProgressBar progress={generationJob.progress} /><Button variant="primary" onClick={onGenerationHistory}>{isTurkish ? "Üretim geçmişine git" : "Go to Generation History"}</Button></BlockStack></Banner> : null}
     </>
