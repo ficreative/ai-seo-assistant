@@ -9,46 +9,11 @@ import { authenticate } from "../shopify.server";
 import { getBillingContext, reserveIfFreePlan } from "../billing.gating.server.js";
 import { createContentSeoJob } from "../jobs.server.js";
 import { enqueueSeoJob } from "../queue.server.js";
+import { fetchContentItems } from "../content-items.server.js";
 import { adminLocaleFromRequest, resolveOutputLanguage } from "../output-language.js";
 
 const TABS = ["collections", "pages"];
 const MAX_ITEMS = 250;
-
-const SEO_FIELDS = `
-  titleTag: metafield(namespace: "global", key: "title_tag") { value }
-  descriptionTag: metafield(namespace: "global", key: "description_tag") { value }
-`;
-
-async function fetchAll(admin, kind) {
-  const field = kind === "pages" ? "pages" : "collections";
-  const extra = kind === "pages" ? "handle updatedAt" : "handle updatedAt image { url altText }";
-  const items = [];
-  let cursor = null;
-  while (items.length < MAX_ITEMS) {
-    const response = await admin.graphql(`#graphql
-      query ContentSeoList($first: Int!, $after: String) {
-        ${field}(first: $first, after: $after, sortKey: TITLE) {
-          nodes { id title ${extra} ${SEO_FIELDS} }
-          pageInfo { hasNextPage endCursor }
-        }
-      }`, { variables: { first: 50, after: cursor } });
-    const json = await response.json();
-    const connection = json?.data?.[field];
-    for (const node of connection?.nodes || []) {
-      items.push({
-        id: node.id,
-        title: node.title || "",
-        handle: node.handle || "",
-        image: node.image?.url || null,
-        metaTitle: String(node.titleTag?.value || "").trim(),
-        metaDescription: String(node.descriptionTag?.value || "").trim(),
-      });
-    }
-    if (!connection?.pageInfo?.hasNextPage) break;
-    cursor = connection.pageInfo.endCursor;
-  }
-  return items;
-}
 
 async function getSettings(admin) {
   const response = await admin.graphql(`#graphql
@@ -61,7 +26,7 @@ export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const url = new URL(request.url);
   const tab = TABS.includes(url.searchParams.get("tab")) ? url.searchParams.get("tab") : "collections";
-  const [items, billing] = await Promise.all([fetchAll(admin, tab), getBillingContext({ shop: session.shop, admin })]);
+  const [items, billing] = await Promise.all([fetchContentItems(admin, tab, { limit: MAX_ITEMS }).then((result) => result.items), getBillingContext({ shop: session.shop, admin })]);
   return {
     tab,
     items,

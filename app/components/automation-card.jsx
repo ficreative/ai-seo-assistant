@@ -52,8 +52,8 @@ export function AutomationCard({ automation, isPro, isTurkish, billingUrl = "/ap
         </InlineStack>
         <Text as="p" tone="subdued">
           {isTurkish
-            ? "Yeni eklenen veya güncellenen ürünlerde eksik meta başlık, meta açıklama ve görsel ALT metinleri yaklaşık 15 dakikada bir otomatik hazırlanır. Sizin yazdığınız mevcut metinlere asla dokunulmaz."
-            : "Missing meta titles, meta descriptions and image ALT text on new or updated products are prepared automatically about every 15 minutes. Text you have already written is never overwritten."}
+            ? "Yeni eklenen veya güncellenen ürün, koleksiyon ve sayfalarda eksik meta başlık ve meta açıklamalar, ürünlerde de eksik görsel ALT metinleri yaklaşık 15 dakikada bir otomatik hazırlanır. Sizin yazdığınız mevcut metinlere asla dokunulmaz."
+            : "Missing meta titles and descriptions on new or updated products, collections and pages, plus missing product image ALT text, are prepared automatically about every 15 minutes. Text you have already written is never overwritten."}
         </Text>
         {!isPro ? (
           <Banner tone="info" action={{ content: isTurkish ? "Planları görüntüle" : "View plans", url: billingUrl }}>

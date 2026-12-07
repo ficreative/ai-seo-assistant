@@ -67,3 +67,26 @@ export function auditCatalog(products = []) {
     },
   };
 }
+
+/**
+ * Audit collections or pages ({ id, title, metaTitle, metaDescription }) with the same
+ * meta tag rules as products (no image ALT check).
+ */
+export function auditContent(items = []) {
+  const result = auditCatalog(items.map((item) => ({
+    id: item.id,
+    title: item.title,
+    seo: { title: item.metaTitle, description: item.metaDescription },
+    media: { nodes: [] },
+  })));
+  return {
+    rows: result.rows.map(({ status, missingAlt, ...row }) => ({ ...row, title: clean(row.title) === "Untitled product" ? "Untitled" : row.title })),
+    summary: {
+      items: result.summary.products,
+      good: result.summary.good,
+      needsWork: result.summary.needsWork,
+      critical: result.summary.critical,
+      averageScore: result.summary.averageScore,
+    },
+  };
+}

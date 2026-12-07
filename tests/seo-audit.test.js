@@ -14,3 +14,15 @@ test("auditCatalog detects duplicate metadata", () => {
   const result = auditCatalog(products);
   assert.ok(result.rows.every((row) => row.issues.some((issue) => issue.label.includes("duplicated"))));
 });
+
+test("auditContent scores collections and pages by meta tags only", async () => {
+  const { auditContent } = await import("../app/seo-audit.js");
+  const result = auditContent([
+    { id: "c1", title: "Summer", metaTitle: "", metaDescription: "" },
+    { id: "c2", title: "Winter", metaTitle: "Winter collection: warm boards and gear", metaDescription: "Shop our winter collection of snowboards, boots and warm gear, picked for cold mountain days." },
+  ]);
+  assert.equal(result.summary.items, 2);
+  assert.equal(result.rows[0].grade, "critical");
+  assert.equal(result.rows[1].grade, "good");
+  assert.equal(result.rows[1].issues.some((issue) => issue.key === "missing_alt"), false);
+});

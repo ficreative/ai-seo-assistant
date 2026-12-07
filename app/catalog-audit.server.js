@@ -1,6 +1,7 @@
 // One catalog scan shared by the dashboard and the SEO Audit page, so both show the same score.
 // Results are cached briefly per shop to keep the dashboard fast.
-import { auditCatalog } from "./seo-audit.js";
+import { auditCatalog, auditContent } from "./seo-audit.js";
+import { fetchContentItems } from "./content-items.server.js";
 
 const CACHE_TTL_MS = 2 * 60 * 1000;
 const cache = new Map();
@@ -36,12 +37,33 @@ async function scanProducts(admin, limit) {
   return { products, truncated: hasNextPage };
 }
 
-/** { audit, products, truncated, scannedAt } — cached for two minutes unless `fresh` is set. */
+// Collections and pages are audited alongside products. If they cannot be read, the product
+// audit still loads and the section shows as unavailable.
+async function scanContent(admin, kind) {
+  try {
+    const { items, truncated } = await fetchContentItems(admin, kind, { limit: 250 });
+    return { ...auditContent(items), truncated, available: true };
+  } catch {
+    return { rows: [], summary: { items: 0, good: 0, needsWork: 0, critical: 0, averageScore: 0 }, truncated: false, available: false };
+  }
+}
+
+/** { audit, content, products, truncated, scannedAt } — cached for two minutes unless `fresh` is set. */
 export async function getCatalogAudit(admin, shop, { fresh = false } = {}) {
   const cached = cache.get(shop);
   if (!fresh && cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
-  const { products, truncated } = await scanProducts(admin, catalogAuditLimit());
-  const value = { audit: auditCatalog(products), products, truncated, scannedAt: new Date().toISOString() };
+  const [{ products, truncated }, collections, pages] = await Promise.all([
+    scanProducts(admin, catalogAuditLimit()),
+    scanContent(admin, "collections"),
+    scanContent(admin, "pages"),
+  ]);
+  const value = {
+    audit: auditCatalog(products),
+    content: { collections, pages },
+    products,
+    truncated,
+    scannedAt: new Date().toISOString(),
+  };
   cache.set(shop, { at: Date.now(), value });
   return value;
 }

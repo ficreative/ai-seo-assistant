@@ -39,3 +39,20 @@ test("normalizeAutomationMode and updatedSinceQuery", () => {
   assert.equal(updatedSinceQuery("2026-12-03T10:00:00Z"), "updated_at:>'2026-12-03T10:00:00.000Z'");
   assert.equal(updatedSinceQuery("nope"), "");
 });
+
+test("planContentBatches fills only missing meta tags for collections and pages", async () => {
+  const { planContentBatches } = await import("../app/automation.js");
+  const items = [
+    { id: "gid://shopify/Collection/1", title: "Both", metaTitle: "", metaDescription: "" },
+    { id: "gid://shopify/Collection/2", title: "Title", metaTitle: "", metaDescription: "Written" },
+    { id: "gid://shopify/Collection/3", title: "Desc", metaTitle: "Written", metaDescription: " " },
+    { id: "gid://shopify/Collection/4", title: "Done", metaTitle: "T", metaDescription: "D" },
+  ];
+  assert.deepEqual(planContentBatches(items), [
+    { fields: { metaTitle: true, metaDescription: true }, targets: [{ id: "gid://shopify/Collection/1", title: "Both" }] },
+    { fields: { metaTitle: true, metaDescription: false }, targets: [{ id: "gid://shopify/Collection/2", title: "Title" }] },
+    { fields: { metaTitle: false, metaDescription: true }, targets: [{ id: "gid://shopify/Collection/3", title: "Desc" }] },
+  ]);
+  assert.equal(planContentBatches(items, { skipIds: new Set(["gid://shopify/Collection/1"]) }).some((b) => b.targets.some((t) => t.id.endsWith("/1"))), false);
+  assert.equal(planContentBatches(items, { maxItems: 1 }).flatMap((b) => b.targets).length, 1);
+});

@@ -1,12 +1,13 @@
 // Automatic mode (Pro): periodically fills in missing SEO metadata and image ALT text
-// for products that changed since the previous sweep.
+// for products, collections and pages that changed since the previous sweep.
 import prisma from "./db.server.js";
 import { unauthenticated } from "./shopify.server.js";
 import { getBillingContext } from "./billing.gating.server.js";
-import { createAltTextJob, createGenerateJob } from "./jobs.server.js";
+import { createAltTextJob, createContentSeoJob, createGenerateJob } from "./jobs.server.js";
+import { fetchContentItems } from "./content-items.server.js";
 import { enqueueSeoJob } from "./queue.server.js";
 import { resolveOutputLanguage } from "./output-language.js";
-import { normalizeAutomationMode, planAutomationBatches, updatedSinceQuery } from "./automation.js";
+import { normalizeAutomationMode, planAutomationBatches, planContentBatches, updatedSinceQuery } from "./automation.js";
 
 const SWEEP_PAGE_SIZE = 50;
 
@@ -106,6 +107,30 @@ export async function sweepShop(setting, { now = new Date() } = {}) {
     await enqueueSeoJob(job.id, "generate");
     jobIds.push(job.id);
   }
+  // Collections and pages: fill missing meta tags the same way. A failure here (for example a
+  // store without online store pages) must not stop product automation.
+  const content = {};
+  for (const [kind, jobKind] of [["collections", "COLLECTION"], ["pages", "PAGE"]]) {
+    try {
+      const { items } = await fetchContentItems(admin, kind, { limit: SWEEP_PAGE_SIZE, query: updatedSinceQuery(since), sortKey: "UPDATED_AT" });
+      content[kind] = items;
+      for (const batch of planContentBatches(items, { skipIds: recentProducts })) {
+        const job = await createContentSeoJob({
+          shop,
+          kind: jobKind,
+          targets: batch.targets,
+          seed: { language, settings: autoSettings, fields: batch.fields },
+          usageReserved: false,
+        });
+        await enqueueSeoJob(job.id, "generate");
+        jobIds.push(job.id);
+      }
+    } catch (error) {
+      content[kind] = [];
+      console.warn(`[automation] ${kind} sweep skipped for ${shop}:`, String(error?.message || error).slice(0, 200));
+    }
+  }
+
   if (plan.images.length) {
     const job = await createAltTextJob({ shop, seed: { language, settings: autoSettings }, images: plan.images, usageReserved: false });
     await enqueueSeoJob(job.id, "generate");
@@ -113,19 +138,22 @@ export async function sweepShop(setting, { now = new Date() } = {}) {
   }
 
   // `now` was taken before querying, so anything changed after it is picked up next time.
-  // When the page was full, continue from the newest change we saw instead.
-  const newest = products.reduce((max, product) => {
-    const ts = new Date(product.updatedAt).getTime();
+  // When a list was full, continue from the oldest "newest change" among the full lists instead,
+  // so nothing is skipped (items seen twice are filtered by the recent-job check).
+  const newestOf = (list) => list.reduce((max, entry) => {
+    const ts = new Date(entry.updatedAt).getTime();
     return Number.isFinite(ts) && ts > max ? ts : max;
   }, 0);
-  const nextCursor = products.length >= SWEEP_PAGE_SIZE && newest ? new Date(newest) : now;
+  const fullLists = [products, content.collections || [], content.pages || []].filter((list) => list.length >= SWEEP_PAGE_SIZE);
+  const cursors = fullLists.map(newestOf).filter(Boolean);
+  const nextCursor = cursors.length ? new Date(Math.min(...cursors)) : now;
 
   await prisma.automationSetting.update({
     where: { shop },
     data: { lastSweepAt: nextCursor, lastRunAt: now, lastError: null },
   });
 
-  return { shop, products: products.length, jobs: jobIds.length };
+  return { shop, products: products.length, collections: (content.collections || []).length, pages: (content.pages || []).length, jobs: jobIds.length };
 }
 
 /** Sweep every shop with automatic mode enabled. Errors are isolated per shop. */

@@ -271,7 +271,7 @@ export default function Settings() {
       <Layout>
         <Layout.AnnotatedSection
           title={isTurkish ? "Otomatik mod" : "Automatic mode"}
-          description={isTurkish ? "Yeni ve güncellenen ürünlerin eksik SEO alanlarını arka planda doldurur." : "Fills missing SEO fields on new and updated products in the background."}
+          description={isTurkish ? "Yeni ve güncellenen ürün, koleksiyon ve sayfaların eksik SEO alanlarını arka planda doldurur." : "Fills missing SEO fields on new and updated products, collections and pages in the background."}
         >
           <AutomationCard automation={automation} isPro={isPro} isTurkish={isTurkish} />
         </Layout.AnnotatedSection>

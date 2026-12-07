@@ -60,6 +60,7 @@ export async function loader({ request }) {
   const billing = await getBillingContext({ shop: session.shop, admin });
   return {
     audit: scan.audit,
+    content: scan.content || null,
     truncated: scan.truncated,
     scannedAt: scan.scannedAt,
     locale,
@@ -137,9 +138,76 @@ const issueHelp = (issue) => {
   return "Bu öneri SEO ve erişilebilirlik kalitesini artırmaya yardımcı olur.";
 };
 
+// Collections and pages: same meta tag rules as products, fixed on the Collections & pages screen.
+function ContentAuditCard({ content, isTurkish, L, search }) {
+  if (!content) return null;
+  const sections = [
+    { kind: "collections", data: content.collections, title: isTurkish ? "Koleksiyonlar" : "Collections", noun: isTurkish ? "koleksiyon" : "collections" },
+    { kind: "pages", data: content.pages, title: isTurkish ? "Sayfalar" : "Pages", noun: isTurkish ? "sayfa" : "pages" },
+  ];
+  const editUrl = (kind) => {
+    const params = new URLSearchParams(search || "");
+    ["q", "issue", "severity", "grade", "fresh", "cursor"].forEach((key) => params.delete(key));
+    params.set("tab", kind);
+    return `/app/content-seo?${params.toString()}`;
+  };
+  return (
+    <Card>
+      <BlockStack gap="400">
+        <BlockStack gap="100">
+          <Text as="h2" variant="headingMd">{isTurkish ? "Koleksiyon ve sayfa sonuçları" : "Collection and page results"}</Text>
+          <Text as="p" tone="subdued">{isTurkish ? "Koleksiyon ve sayfaların meta başlık ve açıklamaları, ürünlerle aynı kurallarla puanlanır." : "Collection and page meta titles and descriptions are scored with the same rules as products."}</Text>
+        </BlockStack>
+        <InlineGrid columns={{ xs: 1, md: 2 }} gap="400">
+          {sections.map(({ kind, data, title, noun }) => {
+            const attention = (data?.rows || []).filter((row) => row.grade !== "good");
+            const missing = (data?.rows || []).filter((row) => row.issues.some((issue) => issue.severity === "critical")).length;
+            return (
+              <Box key={kind} padding="400" borderWidth="025" borderColor="border" borderRadius="200">
+                <BlockStack gap="300">
+                  <InlineStack align="space-between" blockAlign="center">
+                    <Text as="h3" variant="headingSm">{title}</Text>
+                    {data?.available && data.summary.items ? <Badge tone={toneForGrade(data.summary.averageScore >= 85 ? "good" : data.summary.averageScore >= 60 ? "needs_work" : "critical")}>{`${data.summary.averageScore}/100`}</Badge> : null}
+                  </InlineStack>
+                  {!data?.available ? (
+                    <Text as="p" tone="subdued">{isTurkish ? "Bu içerik şu anda okunamadı. Sayfayı yenileyip tekrar deneyin." : "This content could not be read right now. Refresh to try again."}</Text>
+                  ) : !data.summary.items ? (
+                    <Text as="p" tone="subdued">{isTurkish ? `Mağazada ${noun} bulunamadı.` : `No ${noun} found in this store.`}</Text>
+                  ) : (
+                    <>
+                      <Text as="p">{isTurkish
+                        ? `${data.summary.items} ${noun} incelendi · ${data.summary.good} sağlıklı · ${attention.length} dikkat gerekiyor`
+                        : `${data.summary.items} ${noun} scanned · ${data.summary.good} healthy · ${attention.length} need attention`}</Text>
+                      {missing ? <Text as="p" tone="critical">{isTurkish ? `${missing} ${noun} için meta etiketi eksik.` : `${missing} ${noun} are missing meta tags.`}</Text> : null}
+                      {attention.slice(0, 5).map((row) => (
+                        <InlineStack key={row.id} gap="200" blockAlign="center" wrap={false}>
+                          <Badge tone={toneForGrade(row.grade)}>{`${row.score}`}</Badge>
+                          <BlockStack gap="0">
+                            <Text as="span" fontWeight="semibold">{row.title}</Text>
+                            <Text as="span" variant="bodySm" tone="subdued">{row.issues.map((issue) => L(issue.label)).join(" · ")}</Text>
+                          </BlockStack>
+                        </InlineStack>
+                      ))}
+                      {attention.length > 5 ? <Text as="p" variant="bodySm" tone="subdued">{isTurkish ? `+${attention.length - 5} daha` : `+${attention.length - 5} more`}</Text> : null}
+                      {!attention.length ? <Text as="p" tone="success">{L("No material SEO issues found.")}</Text> : null}
+                    </>
+                  )}
+                  <InlineStack>
+                    <Button url={editUrl(kind)} variant={attention.length ? "primary" : "secondary"}>{isTurkish ? `${title} için SEO üret` : `Improve ${noun}`}</Button>
+                  </InlineStack>
+                </BlockStack>
+              </Box>
+            );
+          })}
+        </InlineGrid>
+      </BlockStack>
+    </Card>
+  );
+}
+
 export default function SeoAuditPage() {
   const L = useUiText();
-  const { audit, truncated, scannedAt, locale, billing } = useLoaderData();
+  const { audit, content, truncated, scannedAt, locale, billing } = useLoaderData();
   const { summary, rows } = audit;
   const openIssues = summary.needsWork + summary.critical;
   const isTurkish = String(locale).toLowerCase().startsWith("tr");
@@ -250,7 +318,7 @@ export default function SeoAuditPage() {
   };
 
   return (
-      <Page fullWidth title={isTurkish ? "SEO Denetimi" : "SEO Audit"} subtitle={isTurkish ? "Neyin düzeltilmesi gerektiğini görün: her ürünün skoru ve sorunları. Seçtiklerinizi buradan iyileştirebilirsiniz." : "See what needs fixing: every product's score and issues. Improve the ones you select right here."} secondaryActions={[{ content: isTurkish ? "Tüm içeriği SEO Araçları'nda düzenle" : "Edit all content in SEO Tools", url: `/app/seo-tools${location.search || ""}` }]}>
+      <Page fullWidth title={isTurkish ? "SEO Denetimi" : "SEO Audit"} subtitle={isTurkish ? "Neyin düzeltilmesi gerektiğini görün: ürünlerin, koleksiyonların ve sayfaların skoru ve sorunları." : "See what needs fixing: scores and issues for products, collections and pages."} secondaryActions={[{ content: isTurkish ? "Tüm içeriği SEO Araçları'nda düzenle" : "Edit all content in SEO Tools", url: `/app/seo-tools${location.search || ""}` }]}>
       <BlockStack gap="400">
         {fetcher.data?.ok === false ? (
           <Banner
@@ -515,6 +583,8 @@ export default function SeoAuditPage() {
             </Box>
           ) : null}
         </Card>
+
+        <ContentAuditCard content={content} isTurkish={isTurkish} L={L} search={location.search} />
       </BlockStack>
     </Page>
   );

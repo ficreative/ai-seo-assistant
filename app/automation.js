@@ -65,6 +65,29 @@ export function planAutomationBatches(products = [], { includeAlt = true, maxPro
   return { productJobs, images, titles };
 }
 
+/**
+ * Same idea for collections or pages ({ id, title, metaTitle, metaDescription }):
+ * only missing meta tags are filled, grouped by which fields are missing.
+ */
+export function planContentBatches(items = [], { maxItems = 50, skipIds = new Set() } = {}) {
+  const groups = { both: [], titleOnly: [], descriptionOnly: [] };
+  let count = 0;
+  for (const item of items) {
+    if (!item?.id || count >= maxItems || skipIds.has(String(item.id))) continue;
+    const missingTitle = !clean(item.metaTitle);
+    const missingDescription = !clean(item.metaDescription);
+    if (!missingTitle && !missingDescription) continue;
+    const key = missingTitle && missingDescription ? "both" : missingTitle ? "titleOnly" : "descriptionOnly";
+    groups[key].push({ id: String(item.id), title: clean(item.title) });
+    count += 1;
+  }
+  return [
+    { fields: { metaTitle: true, metaDescription: true }, targets: groups.both },
+    { fields: { metaTitle: true, metaDescription: false }, targets: groups.titleOnly },
+    { fields: { metaTitle: false, metaDescription: true }, targets: groups.descriptionOnly },
+  ].filter((job) => job.targets.length);
+}
+
 /** Shopify product search query for products changed after `since`. */
 export function updatedSinceQuery(since) {
   const date = since instanceof Date ? since : new Date(since);
