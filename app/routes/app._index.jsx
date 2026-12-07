@@ -1,4 +1,7 @@
 import { useUiText } from "../ui-text.js";
+import { ScoreTrendChart } from "../components/score-trend-chart.jsx";
+import { ScoreBadge } from "../components/score-badge.jsx";
+import { dailyScoreSeries } from "../score-trend.js";
 import { RelativeTime } from "../components/relative-time.jsx";
 import { useFetcher, useLoaderData, useLocation, useNavigate, useRevalidator, useRouteError, isRouteErrorResponse } from "react-router";
 import { useState } from "react";
@@ -18,9 +21,6 @@ import { selectQuickWinProducts } from "../quick-win.js";
 import { computeSetupSteps } from "../setup-steps.js";
 import { getAutomationSetting, getAutomationStats } from "../automation.server.js";
 
-function formatDate(value) {
-  try { return new Date(value).toLocaleString(); } catch { return ""; }
-}
 
 function jobLabel(type) {
   if (type === "ALT_TEXT_IMAGES") return "Image ALT text";
@@ -79,9 +79,16 @@ export const loader = async ({ request }) => {
   const snapshots = await prisma.seoAuditSnapshot.findMany({
     where: { shop: session.shop, createdAt: { gte: new Date(now.getTime() - Number(range) * 24 * 60 * 60 * 1000) } },
     orderBy: { createdAt: "asc" },
-    take: 30,
+    take: 2500,
     select: { createdAt: true, averageScore: true },
   });
+  const trend = dailyScoreSeries(snapshots);
+  const contentHealth = ["collections", "pages"].map((kind) => {
+    const data = scan.content?.[kind];
+    if (!data?.available || !data.summary?.items) return null;
+    const attention = data.rows.filter((row) => row.grade !== "good").length;
+    return { kind, items: data.summary.items, averageScore: data.summary.averageScore, attention };
+  }).filter(Boolean);
   for (const job of recentJobs.filter((item) => item.status === "failed")) {
     await prisma.appNotification.upsert({
       where: { shop_sourceKey: { shop: session.shop, sourceKey: `job_failed:${job.id}` } },
@@ -129,7 +136,8 @@ export const loader = async ({ request }) => {
     scannedAt: scan.scannedAt,
     locale,
     range,
-    snapshots,
+    snapshots: trend,
+    contentHealth,
     notifications,
     recentJobs,
     dashboardCards: { ...DEFAULT_DASHBOARD_CARDS, ...(savedSettings.dashboardCards || {}) },
@@ -219,7 +227,7 @@ export const action = async ({ request }) => {
 
 export default function AppIndex() {
   const L = useUiText();
-  const { audit, scannedAt, recentJobs, locale, range, snapshots, notifications, quickWin, setup, automation } = useLoaderData();
+  const { audit, scannedAt, recentJobs, locale, range, snapshots, contentHealth = [], notifications, quickWin, setup, automation } = useLoaderData();
   const notificationFetcher = useFetcher();
   const setupFetcher = useFetcher();
   const location = useLocation();
@@ -228,7 +236,6 @@ export default function AppIndex() {
   const { summary } = audit;
   const openIssues = summary.needsWork + summary.critical;
   const issueCounts = useMemoIssueCounts(audit.rows);
-  const maxScore = Math.max(100, ...snapshots.map((snapshot) => snapshot.averageScore));
   const latestSnapshot = snapshots.at(-1);
   const previousSnapshot = snapshots.at(-2);
   const trendDelta = latestSnapshot && previousSnapshot ? latestSnapshot.averageScore - previousSnapshot.averageScore : null;
@@ -322,6 +329,24 @@ export default function AppIndex() {
                 </InlineStack>
               </BlockStack>
             </InlineGrid>
+            {contentHealth.length ? (
+              <InlineGrid columns={{ xs: 1, sm: contentHealth.length }} gap="300">
+                {contentHealth.map((entry) => (
+                  <Box key={entry.kind} padding="300" background="bg-surface-secondary" borderRadius="200">
+                    <InlineStack align="space-between" blockAlign="center" gap="200" wrap={false}>
+                      <InlineStack gap="200" blockAlign="center" wrap={false}>
+                        <ScoreBadge score={entry.averageScore} />
+                        <BlockStack gap="0">
+                          <Text as="span" fontWeight="semibold">{entry.kind === "pages" ? L("Pages") : L("Collections")}</Text>
+                          <Text as="span" variant="bodySm" tone="subdued">{entry.attention ? L("{n} of {total} need attention", { n: entry.attention, total: entry.items }) : L("All {total} are healthy", { total: entry.items })}</Text>
+                        </BlockStack>
+                      </InlineStack>
+                      <Button variant="plain" url={contextHref(`/app/content-seo?tab=${entry.kind}`)}>{entry.attention ? L("Improve") : L("View")}</Button>
+                    </InlineStack>
+                  </Box>
+                ))}
+              </InlineGrid>
+            ) : null}
             <Divider />
             <InlineStack align="space-between" blockAlign="center" gap="200">
               <Text as="p" variant="bodySm" tone="subdued">{(() => { const [before, after = ""] = L("Last scan: {date} · {n} products checked", { n: summary.products }).split("{date}"); return <>{before}<RelativeTime value={scannedAt} locale={L.locale} />{after}</>; })()}</Text>
@@ -386,13 +411,7 @@ export default function AppIndex() {
                   <Text as="h2" variant="headingMd">{L("SEO score trend")}</Text>
                   <Select label={L("Range")} labelHidden value={range} onChange={updateRange} options={[{ label: L("Last 7 days"), value: "7" }, { label: L("Last 30 days"), value: "30" }, { label: L("Last 90 days"), value: "90" }]} />
                 </InlineStack>
-                <InlineStack gap="100" blockAlign="end" wrap={false}>
-                  {snapshots.map((snapshot) => (
-                    <Tooltip key={snapshot.createdAt} content={`${formatDate(snapshot.createdAt)} · ${snapshot.averageScore}/100`}>
-                      <Box background="bg-fill-success-secondary" borderRadius="100" minWidth="14px" minHeight={`${Math.max(10, Math.round((snapshot.averageScore / maxScore) * 96))}px`} />
-                    </Tooltip>
-                  ))}
-                </InlineStack>
+                <ScoreTrendChart points={snapshots} locale={L.locale} L={L} />
               </BlockStack>
             </Card>
           ) : null}
