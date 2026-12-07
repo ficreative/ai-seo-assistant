@@ -1747,7 +1747,9 @@ export default function GenerationDetails() {
         }}
       >
         <BlockStack gap="400">
-          <Box padding="300" background="bg-surface" borderRadius="200" shadow="300" style={{ position: "sticky", top: 0, zIndex: 3 }}>
+          {/* Box's own style prop replaces its background/padding variables, so the sticky position lives on a wrapper. */}
+          <div style={{ position: "sticky", top: 8, zIndex: 3 }}>
+          <Box padding="300" background="bg-surface" borderRadius="200" shadow="300">
             <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
               <InlineStack gap="200" blockAlign="center">
                 <Text as="span" fontWeight="semibold">{isImageJob ? L("Image ALT") : job?.jobType === "COLLECTION_SEO" ? L("Collection SEO") : job?.jobType === "PAGE_SEO" ? L("Page SEO") : isBlogJob ? L("Blog SEO") : L("Product SEO")}</Text>
@@ -1760,6 +1762,7 @@ export default function GenerationDetails() {
               </InlineStack>
             </InlineStack>
           </Box>
+          </div>
           {topStatusBar}
 
           <Card>
