@@ -262,12 +262,6 @@ export default function SeoAuditPage() {
         event.preventDefault();
         document.querySelector("#audit-filters input")?.focus();
       }
-      if (event.key === "Escape" && (productQuery || issueFilter !== "all" || severityFilter !== "all" || gradeFilter !== "all")) {
-        setProductQuery("");
-        setIssueFilter("all");
-        setSeverityFilter("all");
-        setGradeFilter("all");
-      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -428,19 +422,19 @@ export default function SeoAuditPage() {
                 {
                   key: "issue",
                   label: isTurkish ? "Sorun türü" : "Issue type",
-                  shortcut: true,
+                  pinned: true,
                   filter: <ChoiceList title={isTurkish ? "Sorun türü" : "Issue type"} titleHidden choices={issueChoices} selected={[issueFilter]} onChange={(value) => setIssueFilter(value[0] || "all")} />,
                 },
                 {
                   key: "severity",
                   label: isTurkish ? "Öncelik" : L("Priority"),
-                  shortcut: true,
+                  pinned: true,
                   filter: <ChoiceList title={isTurkish ? "Öncelik" : L("Priority")} titleHidden choices={severityChoices} selected={[severityFilter]} onChange={(value) => setSeverityFilter(value[0] || "all")} />,
                 },
                 {
                   key: "grade",
                   label: isTurkish ? "Skor durumu" : "Score status",
-                  shortcut: true,
+                  pinned: true,
                   filter: <ChoiceList title={isTurkish ? "Skor durumu" : "Score status"} titleHidden choices={gradeChoices} selected={[gradeFilter]} onChange={(value) => setGradeFilter(value[0] || "all")} />,
                 },
               ]}
