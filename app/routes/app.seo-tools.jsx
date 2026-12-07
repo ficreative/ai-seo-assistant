@@ -919,11 +919,11 @@ export default function SeoTools() {
   const tabs = useMemo(
     () => [
       // Each tab's data is only loaded while that tab is open, so only show the count we actually know.
-      { id: "products", content: selectedTab === "products" ? `${t("products")} · ${Number(data.productsTotalCount || products.length)}` : t("products") },
-      { id: "images", content: selectedTab === "images" ? `${t("images")} · ${Number((data.imageProducts || []).reduce((total, product) => total + (product.images || []).length, 0))}` : t("images") },
-      { id: "articles", content: selectedTab === "articles" ? `${t("blogArticles")} · ${Number((data.blogArticles || []).length)}` : t("blogArticles") },
-      { id: "collections", content: selectedTab === "collections" ? `${isTurkish ? "Koleksiyonlar" : "Collections"} · ${Number((data.contentItems || []).length)}` : (isTurkish ? "Koleksiyonlar" : "Collections") },
-      { id: "pages", content: selectedTab === "pages" ? `${isTurkish ? "Sayfalar" : "Pages"} · ${Number((data.contentItems || []).length)}` : (isTurkish ? "Sayfalar" : "Pages") },
+      { id: "products", content: t("products"), count: selectedTab === "products" ? Number(data.productsTotalCount || products.length) : null },
+      { id: "images", content: t("images"), count: selectedTab === "images" ? Number((data.imageProducts || []).reduce((total, product) => total + (product.images || []).length, 0)) : null },
+      { id: "articles", content: t("blogArticles"), count: selectedTab === "articles" ? Number((data.blogArticles || []).length) : null },
+      { id: "collections", content: isTurkish ? "Koleksiyonlar" : "Collections", count: selectedTab === "collections" ? Number((data.contentItems || []).length) : null },
+      { id: "pages", content: isTurkish ? "Sayfalar" : "Pages", count: selectedTab === "pages" ? Number((data.contentItems || []).length) : null },
     ],
     [data.blogArticles, data.contentItems, data.imageProducts, data.productsTotalCount, products.length, t, selectedTab, isTurkish],
   );
@@ -2436,7 +2436,6 @@ const bulkGenerateBlog = useCallback(() => {
       title={t("seoToolsTitle")}
       subtitle={isTurkish ? "Ürün, görsel, blog, koleksiyon ve sayfa SEO'sunu üretin, düzenleyin ve yayınlayın." : "Generate, edit and publish SEO for products, images, blog posts, collections and pages."}
       secondaryActions={[{ content: isTurkish ? "Önce sorunları gör (SEO Denetimi)" : "See issues first (SEO Audit)", url: `/app/seo-audit${location.search || ""}` }]}
-      fullWidth
     >
       <BlockStack gap="400">
         {startedJobId ? (
@@ -2543,6 +2542,8 @@ const bulkGenerateBlog = useCallback(() => {
           onStatusChange={setStatusTab}
           scoreBand={scoreBand}
           onScoreBandChange={setScoreBand}
+          productSort={productSort}
+          onProductSortChange={onProductSortChange}
           imageQueryValue={imageQueryValue}
           onImageQueryChange={setImageQueryValue}
           imageAltTab={imageAltTab}
